@@ -372,6 +372,17 @@ def main() -> None:
             "Search what you remember, not file names. · English & Tamil · 100% Local"
         )
 
+        if not is_model_cached(cfg):
+            st.warning(
+                f"Local AI model (`{cfg.model_name}`, ~470 MB) is not downloaded yet. "
+                "This one-time setup is required before indexing or searching offline."
+            )
+            if st.button("Download Local AI Model Now", type="primary"):
+                with st.spinner(f"Downloading & caching {cfg.model_name}..."):
+                    get_embedder()
+                st.success("Model cached! Findra is now ready to run offline.")
+                st.rerun()
+
         if not tess_ok:
             st.warning(
                 "Tesseract OCR is not installed. Image & scanned-PDF OCR is disabled.\n\n"
