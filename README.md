@@ -42,15 +42,15 @@ findra setup                # Mandatory one-time step: downloads the local AI mo
 
 ## One-Command Run
 
-Generate ~150 synthetic demo files and launch the Web UI (`findra-web`) or CLI (`findra`):
+Launch the Web UI or interactive CLI directly:
 ```bash
-python scripts/make_demo_data.py
-findra-web
+findra-web    # Opens the Web UI in your browser
+findra        # Opens the interactive CLI menu
 ```
 
-Or use the CLI (`findra`):
+Or run direct CLI commands (`findra`):
 ```bash
-findra index demo_files
+findra index ~/Documents
 findra search "laptop repair receipt"
 findra search "மின்தடை அறிவிப்பு அண்ணா நகர்"
 findra stats
