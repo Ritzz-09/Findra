@@ -10,6 +10,8 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 import webbrowser
 from pathlib import Path
 
@@ -31,6 +33,17 @@ def _open_browser(url: str) -> None:
     webbrowser.open(url)
 
 
+def _is_streamlit_healthy(port: int = _DEFAULT_PORT) -> bool:
+    """Return True only when Streamlit is up and returning HTTP 200 on /_stcore/health."""
+    try:
+        with urllib.request.urlopen(
+            f"http://127.0.0.1:{port}/_stcore/health", timeout=0.6
+        ) as resp:
+            return resp.status == 200
+    except (OSError, urllib.error.URLError):
+        return False
+
+
 def _is_port_open(host: str = "127.0.0.1", port: int = _DEFAULT_PORT) -> bool:
     try:
         with socket.create_connection((host, port), timeout=0.4):
@@ -39,12 +52,20 @@ def _is_port_open(host: str = "127.0.0.1", port: int = _DEFAULT_PORT) -> bool:
         return False
 
 
+def _pick_free_port(preferred: int = _DEFAULT_PORT) -> int:
+    if not _is_port_open(port=preferred):
+        return preferred
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
 def _open_when_ready(url: str, proc: subprocess.Popen[bytes], port: int = _DEFAULT_PORT) -> None:
-    deadline = time.monotonic() + 20.0
+    deadline = time.monotonic() + 25.0
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             return
-        if _is_port_open(port=port):
+        if _is_streamlit_healthy(port=port):
             _open_browser(url)
             return
         time.sleep(0.25)
@@ -59,14 +80,22 @@ def main() -> int:
     if venv_bin not in path_parts:
         env["PATH"] = os.pathsep.join([venv_bin, *path_parts])
 
-    url = f"http://localhost:{_DEFAULT_PORT}"
     has_custom_port = any(arg.startswith("--server.port") for arg in sys.argv[1:])
-    if not has_custom_port and _is_port_open():
-        _open_browser(url)
-        return 0
+    port = _DEFAULT_PORT
+    if not has_custom_port:
+        if _is_streamlit_healthy(_DEFAULT_PORT):
+            _open_browser(f"http://localhost:{_DEFAULT_PORT}")
+            return 0
+        # If an older instance is shutting down on 8501, wait briefly before picking a port
+        if _is_port_open(port=_DEFAULT_PORT):
+            time.sleep(1.5)
+        port = _pick_free_port(_DEFAULT_PORT)
 
+    url = f"http://localhost:{port}"
     app_path = repo_dir / "app.py"
     extra_args = list(sys.argv[1:])
+    if not has_custom_port:
+        extra_args.append(f"--server.port={port}")
     if not any(arg.startswith("--server.headless") for arg in extra_args):
         extra_args.append("--server.headless=true")
     cmd = [sys.executable, "-m", "streamlit", "run", str(app_path), *extra_args]
@@ -85,7 +114,9 @@ def main() -> int:
         stderr=subprocess.STDOUT if log_handle is not None else None,
     )
     if not has_custom_port:
-        threading.Thread(target=_open_when_ready, args=(url, proc), daemon=True).start()
+        threading.Thread(
+            target=_open_when_ready, args=(url, proc, port), daemon=True
+        ).start()
     try:
         return proc.wait()
     except KeyboardInterrupt:

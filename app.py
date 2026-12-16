@@ -64,7 +64,7 @@ def start_auto_shutdown_monitor() -> bool:
                 idle_seconds = 0
             elif saw_client:
                 idle_seconds += 1
-                if idle_seconds >= 4:
+                if idle_seconds >= 8:
                     rt.stop()
                     return
 
