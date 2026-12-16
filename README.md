@@ -13,9 +13,19 @@ Find files in messy folders (`IMG_2043.jpg`, `final_v3_REAL.pdf`) by **meaning**
   - Works offline after the one-time model download (`HF_HUB_OFFLINE=1` automatically enabled once cached).
   - One-click **Delete index** button.
 
-## Per-OS Installation
+## Step-by-Step User Guide (From `git clone` to Searching)
 
-### 1. Install Tesseract OCR + Tamil (`tam`) language data
+### Step 1: Clone the repository
+```bash
+git clone https://github.com/Ritzz-09/Findra.git
+cd Findra
+```
+
+### Step 2: Install Tesseract OCR + Tamil (`tam`) language data
+- **Arch Linux**:
+  ```bash
+  sudo pacman -S tesseract tesseract-data-eng tesseract-data-tam
+  ```
 - **Ubuntu / Debian**:
   ```bash
   sudo apt update && sudo apt install -y tesseract-ocr tesseract-ocr-tam
@@ -26,12 +36,12 @@ Find files in messy folders (`IMG_2043.jpg`, `final_v3_REAL.pdf`) by **meaning**
   ```
 - **Windows**:
   1. Download and install Tesseract OCR from UB-Mannheim (`tesseract-ocr-w64-setup-*.exe`).
-  2. During installation (or afterwards), include `tam.traineddata` (Tamil) in `C:\Program Files\Tesseract-OCR\tessdata\`.
+  2. Include `tam.traineddata` (Tamil) in `C:\Program Files\Tesseract-OCR\tessdata\`.
   3. Add `C:\Program Files\Tesseract-OCR` to your system `PATH`.
 
-*(Optional fallback)*: If Tesseract is unavailable or struggles with noisy scans, `easyocr` (Apache-2.0) can be installed as a documented fallback.
+*(Optional fallback)*: If Tesseract struggles with blurry scans, `easyocr` (Apache-2.0) can be installed with `pip install easyocr`.
 
-### 2. One-step install & Desktop/App-Menu icon (Recommended)
+### Step 3: Install Findra & download the local AI model (one-time)
 Requires Python 3.10+.
 
 - **Linux / macOS**:
@@ -40,30 +50,41 @@ Requires Python 3.10+.
   ```
 - **Windows**: Double-click `install.bat` (or run `install.bat` in Command Prompt).
 
-This installs Findra, downloads the local AI model once (~470 MB), and creates a clickable **Findra** app icon on your Desktop / App Menu so you don't need the terminal to open the Web UI.
+This sets up `.venv`, installs Findra, runs `findra setup` to download `intfloat/multilingual-e5-small` (~470 MB) once, and creates a clickable **Findra** icon on your Desktop / App Menu.
 
-*(Or manual install:)*
+*(Manual install if preferred:)*
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e .
-findra setup                # Mandatory one-time step: downloads the local AI model (~470 MB)
-findra shortcut             # Optional: creates clickable Desktop / App-Menu icon
+findra setup
+findra shortcut
 ```
 
-## One-Command Run
+### Step 4A: Search using the Web App
+1. **Open Findra**: Click the **Findra** icon in your App Menu / Desktop (or run `source .venv/bin/activate && findra-web`).
+2. **Pick a folder**: In the left sidebar, click **Home**, **Docs**, or type any folder path (or check **Include all system folders & files** for a full-system scan).
+3. **Ignore subfolders** *(optional)*: Type subfolder names to skip (or add a `.searchignore` file inside your folder).
+4. **Click `Index / Re-index`**: Wait for the progress bar to finish (unchanged files are skipped in seconds on future runs).
+5. **Search**: Type what you remember—meaning, exact quote (`"..."`), typo, English, Tamil, or Tanglish—and click **Open file**, **Open folder**, or **Preview extracted content**. Use the **Duplicates** tab to find exact or near-duplicate files.
 
-Launch the Web UI or interactive CLI directly:
+### Step 4B: Search using the CLI (`findra`)
+Activate the environment (`source .venv/bin/activate`, or `.venv\Scripts\activate` on Windows) and run:
 ```bash
-findra-web    # Opens the Web UI in your browser
-findra        # Opens the interactive CLI menu
+findra
 ```
+1. At startup, choose **`[1]` Indexed Search** (specific folders) or **`[2]` Whole System Search** (`/`).
+2. Choose **`1`** to index a folder (first time or when new files are added).
+3. Choose **`2`** to search your indexed files.
+4. Use **`3`** (Re-index All), **`4`** (Find Duplicates), **`5`** (View Stats), **`6`** (Launch Web UI), or **`7`** (Clear Index) anytime.
 
-Or run direct CLI commands (`findra`):
+Or run direct one-line CLI commands:
 ```bash
-findra index ~/Documents
+findra index ~/Documents --ignore "node_modules, .venv"
 findra search "laptop repair receipt"
 findra search "மின்தடை அறிவிப்பு அண்ணா நகர்"
+findra reindex-all
+findra duplicates
 findra stats
 findra clear
 ```
