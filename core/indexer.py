@@ -26,6 +26,7 @@ def index_folder(
     embedder: Embedder | None = None,
     ignore_folders: list[str] | None = None,
     allow_root: bool = False,
+    cancel_event: threading.Event | None = None,
 ) -> IndexStats:
     """Scan, extract, chunk, embed, and store files from a user-selected folder.
 
@@ -72,6 +73,9 @@ def index_folder(
         lazy_embedder: Embedder | None = embedder
 
         for idx, sf in enumerate(scanned_files, start=1):
+            if cancel_event is not None and cancel_event.is_set():
+                stats.cancelled = True
+                break
             if progress_cb:
                 try:
                     progress_cb(sf.path, idx, total)
@@ -168,6 +172,7 @@ def index_folder_async(
     cfg: Config | None = None,
     ignore_folders: list[str] | None = None,
     allow_root: bool = False,
+    cancel_event: threading.Event | None = None,
 ) -> threading.Thread:
     """Run index_folder in a background daemon thread."""
 
@@ -179,6 +184,7 @@ def index_folder_async(
                 cfg=cfg,
                 ignore_folders=ignore_folders,
                 allow_root=allow_root,
+                cancel_event=cancel_event,
             )
             if done_cb:
                 done_cb(res, None)
@@ -195,6 +201,7 @@ def index_all_saved_folders(
     progress_cb: ProgressCallback | None = None,
     cfg: Config | None = None,
     ignore_folders: list[str] | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> list[IndexStats]:
     """Re-index all folders currently recorded in indexed_folders."""
     cfg = cfg or load_config()
@@ -206,6 +213,8 @@ def index_all_saved_folders(
 
     all_stats: list[IndexStats] = []
     for folder in folders:
+        if cancel_event is not None and cancel_event.is_set():
+            break
         if Path(folder).exists():
             s = index_folder(
                 path=folder,
@@ -213,6 +222,7 @@ def index_all_saved_folders(
                 cfg=cfg,
                 ignore_folders=ignore_folders,
                 allow_root=(Path(folder) == Path(folder).parent),
+                cancel_event=cancel_event,
             )
             all_stats.append(s)
     return all_stats
@@ -223,13 +233,17 @@ def index_all_saved_folders_async(
     done_cb: Callable[[list[IndexStats] | None, Exception | None], None] | None = None,
     cfg: Config | None = None,
     ignore_folders: list[str] | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> threading.Thread:
     """Re-index all saved folders in a background daemon thread."""
 
     def _runner() -> None:
         try:
             res = index_all_saved_folders(
-                progress_cb=progress_cb, cfg=cfg, ignore_folders=ignore_folders
+                progress_cb=progress_cb,
+                cfg=cfg,
+                ignore_folders=ignore_folders,
+                cancel_event=cancel_event,
             )
             if done_cb:
                 done_cb(res, None)

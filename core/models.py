@@ -66,6 +66,7 @@ class IndexStats:
     failed_files: int = 0
     total_chunks: int = 0
     duration_seconds: float = 0.0
+    cancelled: bool = False
     file_counts_by_type: dict[str, int] = field(default_factory=dict)
     skipped_details: list[tuple[str, str]] = field(default_factory=list)
     errors: list[tuple[str, str]] = field(default_factory=list)

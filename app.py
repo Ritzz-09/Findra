@@ -144,6 +144,8 @@ def main() -> None:
                 "total": 0,
                 "stats": None,
                 "error": None,
+                "cancel_event": None,
+                "stopping": False,
             }
 
         tess_ok, tess_langs = check_tesseract_available()
@@ -216,20 +218,37 @@ def main() -> None:
                         st.rerun()
 
             idx_state = st.session_state.indexing_state
-            start_idx = st.button(
-                "Index / Re-index",
-                type="primary",
-                disabled=idx_state["running"],
-                width="stretch",
-            )
+            b_idx, b_stop = st.columns([3, 1])
+            with b_idx:
+                start_idx = st.button(
+                    "Index / Re-index",
+                    type="primary",
+                    disabled=idx_state["running"],
+                    width="stretch",
+                )
+            with b_stop:
+                stop_idx = st.button(
+                    "Stop",
+                    disabled=not idx_state["running"] or idx_state.get("stopping", False),
+                    width="stretch",
+                )
+
+            if stop_idx and idx_state["running"]:
+                ev = idx_state.get("cancel_event")
+                if ev is not None:
+                    ev.set()
+                idx_state["stopping"] = True
+                st.rerun()
 
             if idx_state["running"]:
                 total = max(idx_state["total"], 1)
                 frac = min(1.0, idx_state["done"] / total)
-                st.progress(
-                    frac,
-                    text=f"Indexing ({idx_state['done']}/{idx_state['total']}): {idx_state['current_file']}",
+                label = (
+                    "Stopping after current file..."
+                    if idx_state.get("stopping")
+                    else f"Indexing ({idx_state['done']}/{idx_state['total']}): {idx_state['current_file']}"
                 )
+                st.progress(frac, text=label)
                 time.sleep(0.2)
                 st.rerun()
 
@@ -241,6 +260,10 @@ def main() -> None:
                     tot_idx = sum(x.indexed_files for x in s)
                     tot_chk = sum(x.total_chunks for x in s)
                     st.success(f"Re-indexed {len(s)} folder(s): {tot_idx} updated files ({tot_chk} chunks).")
+                elif getattr(s, "cancelled", False):
+                    st.warning(
+                        f"Indexing stopped after {s.indexed_files} files ({s.total_chunks} chunks) in {s.duration_seconds:.1f}s."
+                    )
                 else:
                     st.success(
                         f"Indexed {s.indexed_files} files ({s.total_chunks} chunks), "
@@ -389,7 +412,10 @@ def main() -> None:
                 if not folder_input.strip():
                     st.error("Enter a folder path.")
                 else:
+                    cancel_ev = threading.Event()
                     idx_state["running"] = True
+                    idx_state["stopping"] = False
+                    idx_state["cancel_event"] = cancel_ev
                     idx_state["current_file"] = ""
                     idx_state["done"] = 0
                     idx_state["total"] = 0
@@ -405,6 +431,7 @@ def main() -> None:
                         idx_state["stats"] = res
                         idx_state["error"] = str(err) if err else None
                         idx_state["running"] = False
+                        idx_state["stopping"] = False
 
                     ignore_list = [
                         part.strip()
@@ -419,11 +446,15 @@ def main() -> None:
                         cfg=cfg,
                         ignore_folders=ignore_list,
                         allow_root=scan_entire_system,
+                        cancel_event=cancel_ev,
                     )
                     st.rerun()
 
             if reindex_all_clicked:
+                cancel_ev_all = threading.Event()
                 idx_state["running"] = True
+                idx_state["stopping"] = False
+                idx_state["cancel_event"] = cancel_ev_all
                 idx_state["current_file"] = "Starting..."
                 idx_state["done"] = 0
                 idx_state["total"] = 0
@@ -439,6 +470,7 @@ def main() -> None:
                     idx_state["stats"] = res
                     idx_state["error"] = str(err) if err else None
                     idx_state["running"] = False
+                    idx_state["stopping"] = False
 
                 ignore_list = [
                     part.strip() for part in ignore_input.split(",") if part.strip()
@@ -448,6 +480,7 @@ def main() -> None:
                     done_cb=_done_all,
                     cfg=cfg,
                     ignore_folders=ignore_list,
+                    cancel_event=cancel_ev_all,
                 )
                 st.rerun()
 

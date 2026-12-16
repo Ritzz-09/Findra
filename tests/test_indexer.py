@@ -142,3 +142,34 @@ def test_folder_recorded_early_and_orphans_pruned(tmp_path: Path):
         assert store.get_stats()["total_files"] == 1
     finally:
         store.close()
+
+
+def test_index_folder_cancel_event(tmp_path: Path):
+    import threading
+
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir()
+    (docs_dir / "a.txt").write_text("First file content.", encoding="utf-8")
+    (docs_dir / "b.txt").write_text("Second file content.", encoding="utf-8")
+
+    cfg = _make_cfg(tmp_path)
+    store = IndexStore(cfg)
+    embedder = _FakeEmbedder()
+    cancel_ev = threading.Event()
+    try:
+        def _cancel_after_first(_fpath: str, done: int, _total: int) -> None:
+            if done >= 1:
+                cancel_ev.set()
+
+        s = index_folder(
+            docs_dir,
+            progress_cb=_cancel_after_first,
+            cfg=cfg,
+            store=store,
+            embedder=embedder,
+            cancel_event=cancel_ev,
+        )
+        assert s.cancelled is True
+        assert s.indexed_files == 1
+    finally:
+        store.close()

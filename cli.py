@@ -187,19 +187,19 @@ def _cmd_setup(_args: argparse.Namespace) -> None:
     from core.extractors.image_ocr import check_tesseract_available
 
     cfg = load_config()
-    print(f"{_CYAN}[1/2]{_RESET} Checking Tesseract OCR...")
+    print(f"{_CYAN}[1/2]{_RESET} Checking Tesseract OCR (eng + tam)...")
     tess_ok, langs = check_tesseract_available()
-    if not tess_ok:
+    missing_langs = [lang for lang in ("eng", "tam") if lang not in langs]
+    if not tess_ok or missing_langs:
         print(
-            f"{_YELLOW}[WARN]{_RESET} Tesseract is not installed. Image/scanned-PDF OCR will be disabled.\n"
-            "  Arch:   sudo pacman -S tesseract tesseract-data-eng tesseract-data-tam\n"
+            f"{_RED}[ERROR]{_RESET} Tesseract OCR with English ('eng') and Tamil ('tam') "
+            "language data is required.\n"
+            "  Arch:   sudo pacman -S tesseract tesseract-data-tam tesseract-data-eng\n"
             "  Ubuntu: sudo apt install -y tesseract-ocr tesseract-ocr-tam\n"
             "  macOS:  brew install tesseract tesseract-lang"
         )
-    else:
-        print(f"{_GREEN}[OK]{_RESET} Tesseract found (languages: {', '.join(langs) or 'none'}).")
-        if "tam" not in langs:
-            print(f"{_YELLOW}[WARN]{_RESET} Tamil ('tam') OCR data missing. Install tesseract-data-tam / tesseract-ocr-tam.")
+        raise SystemExit(1)
+    print(f"{_GREEN}[OK]{_RESET} Tesseract found (languages: {', '.join(langs)}).")
 
     print(f"\n{_CYAN}[2/2]{_RESET} Downloading & caching local AI model ({cfg.model_name})...")
     Embedder(cfg)
