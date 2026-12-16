@@ -169,9 +169,51 @@ def _cmd_duplicates(args: argparse.Namespace) -> None:
         store.close()
 
 
+def _ask_startup_scope() -> str:
+    """Ask at startup whether to use specific-folder indexed search or whole-system search."""
+    print(f"{_CYAN}Select Search Scope:{_RESET}")
+    print(f"  {_YELLOW}[1]{_RESET} Indexed Search (specific folders — fast & private)")
+    print(f"  {_YELLOW}[2]{_RESET} Whole System Search (all folders & files under /)")
+    try:
+        ans = input(f"\n{_BOLD}Scope [1/2] (default 1):{_RESET} ").strip()
+    except (EOFError, KeyboardInterrupt):
+        return "exit"
+    return "system" if ans == "2" else "indexed"
+
+
 def run_interactive() -> None:
     """Interactive menu loop styled like a security/utility CLI framework."""
     print_banner()
+    scope = _ask_startup_scope()
+    if scope == "exit":
+        print(f"\n{_CYAN}Goodbye!{_RESET}")
+        return
+
+    if scope == "system":
+        print(
+            f"\n{_MAGENTA}[MODE]{_RESET} Whole System Search selected "
+            f"(skips OS virtual dirs like /proc, /sys, /dev)."
+        )
+        try:
+            idx_now = input("Index whole system (/) now before searching? [y/N]: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print(f"\n{_CYAN}Goodbye!{_RESET}")
+            return
+        if idx_now in {"y", "yes"}:
+            try:
+                _cmd_index(
+                    argparse.Namespace(
+                        folder="/",
+                        ignore=["node_modules,.venv,venv,__pycache__,build,dist,target"],
+                        allow_root=True,
+                    )
+                )
+            except Exception as exc:
+                print(f"{_RED}[ERROR]{_RESET} {exc}")
+    else:
+        print(f"\n{_GREEN}[MODE]{_RESET} Indexed Folder Search selected.")
+
+    print()
     while True:
         _print_menu()
         try:
@@ -186,13 +228,14 @@ def run_interactive() -> None:
 
         try:
             if choice == "1":
-                folder = input("Enter Folder Path [demo_files]: ").strip() or "demo_files"
+                default_path = "/" if scope == "system" else "demo_files"
+                folder = input(f"Enter Folder Path [{default_path}]: ").strip() or default_path
                 ignore_raw = input(
                     "Ignore Subfolders (comma-separated, optional) [node_modules,.venv]: "
                 ).strip()
                 ignore_list = [ignore_raw] if ignore_raw else ["node_modules,.venv"]
-                allow_root = False
-                if Path(folder).expanduser().resolve() == Path("/"):
+                allow_root = scope == "system"
+                if not allow_root and Path(folder).expanduser().resolve() == Path("/"):
                     ans = input("Allow root (/) scan? [y/N]: ").strip().lower()
                     allow_root = ans in {"y", "yes"}
                 _cmd_index(
