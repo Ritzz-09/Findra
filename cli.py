@@ -5,14 +5,22 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from core.config import load_config
-from core.indexer import index_all_saved_folders, index_folder
-from core.models import SearchFilters
-from core.search import search
-from core.store import IndexStore
+
+APP_NAME = "ssearch — Semantic File Search"
+APP_VERSION = "0.1.0"
+APP_TAGLINE = "Local multilingual (English + Tamil) semantic & hybrid file search."
+
+
+def print_banner() -> None:
+    """Print CLI tool name, version, and tagline."""
+    print(f"{APP_NAME} v{APP_VERSION}")
+    print(f"{APP_TAGLINE}")
+    print("-" * len(APP_TAGLINE))
 
 
 def _cmd_index(args: argparse.Namespace) -> None:
+    from core.indexer import index_folder
+
     def _progress(fpath: str, done: int, total: int) -> None:
         print(f"[{done}/{total}] {Path(fpath).name}", flush=True)
 
@@ -35,6 +43,9 @@ def _cmd_index(args: argparse.Namespace) -> None:
 
 
 def _cmd_search(args: argparse.Namespace) -> None:
+    from core.models import SearchFilters
+    from core.search import search
+
     filters = SearchFilters(file_types=[args.type]) if args.type else None
     results = search(args.query, k=args.k, filters=filters, mode=args.mode)
     if not results:
@@ -48,6 +59,9 @@ def _cmd_search(args: argparse.Namespace) -> None:
 
 
 def _cmd_stats(_args: argparse.Namespace) -> None:
+    from core.config import load_config
+    from core.store import IndexStore
+
     store = IndexStore(load_config())
     try:
         s = store.get_stats()
@@ -61,6 +75,9 @@ def _cmd_stats(_args: argparse.Namespace) -> None:
 
 
 def _cmd_clear(_args: argparse.Namespace) -> None:
+    from core.config import load_config
+    from core.store import IndexStore
+
     store = IndexStore(load_config())
     try:
         store.clear_index()
@@ -70,6 +87,8 @@ def _cmd_clear(_args: argparse.Namespace) -> None:
 
 
 def _cmd_reindex_all(args: argparse.Namespace) -> None:
+    from core.indexer import index_all_saved_folders
+
     ignore_list: list[str] = []
     for item in args.ignore or []:
         ignore_list.extend(p.strip() for p in item.split(",") if p.strip())
@@ -86,6 +105,9 @@ def _cmd_reindex_all(args: argparse.Namespace) -> None:
 
 
 def _cmd_duplicates(args: argparse.Namespace) -> None:
+    from core.config import load_config
+    from core.store import IndexStore
+
     store = IndexStore(load_config())
     try:
         exact = store.find_exact_duplicates()
@@ -101,8 +123,15 @@ def _cmd_duplicates(args: argparse.Namespace) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Local Semantic File Search CLI")
-    sub = parser.add_subparsers(dest="command", required=True)
+    parser = argparse.ArgumentParser(
+        prog="ssearch",
+        description=f"{APP_NAME} (v{APP_VERSION})\n{APP_TAGLINE}",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "-V", "--version", action="version", version=f"{APP_NAME} v{APP_VERSION}"
+    )
+    sub = parser.add_subparsers(dest="command")
 
     p_idx = sub.add_parser("index", help="Index a folder")
     p_idx.add_argument("folder", help="Path to folder to index (use / with --allow-root for whole system)")
@@ -151,6 +180,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
+    print_banner()
+    if not getattr(args, "command", None):
+        parser.print_help()
+        return
     args.func(args)
 
 
