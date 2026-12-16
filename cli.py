@@ -198,6 +198,19 @@ def _cmd_setup(_args: argparse.Namespace) -> None:
         print(f"{_GREEN}[DONE]{_RESET} Model loaded and cached. Findra is ready to run offline!")
 
 
+def _cmd_shortcut(_args: argparse.Namespace) -> None:
+    """Create a clickable desktop / application-menu shortcut for Findra Web UI."""
+    from core.shortcut import install_desktop_shortcut
+
+    paths = install_desktop_shortcut()
+    if paths:
+        print(f"{_GREEN}[DONE]{_RESET} Created Findra launcher(s):")
+        for p in paths:
+            print(f"  • {p}")
+    else:
+        print(f"{_YELLOW}[INFO]{_RESET} No shortcut created for this OS; use 'findra-web' to launch.")
+
+
 def _ask_startup_scope() -> str:
     """Ask at startup whether to use specific-folder indexed search or whole-system search."""
     print(f"{_CYAN}Select Search Scope:{_RESET}")
@@ -354,6 +367,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_setup = sub.add_parser("setup", help="Mandatory one-time setup: download local AI model & check OCR")
     p_setup.set_defaults(func=_cmd_setup)
+
+    p_short = sub.add_parser("shortcut", help="Create a clickable Desktop / App-Menu icon for Findra")
+    p_short.set_defaults(func=_cmd_shortcut)
 
     return parser
 

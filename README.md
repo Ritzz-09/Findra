@@ -31,13 +31,24 @@ Find files in messy folders (`IMG_2043.jpg`, `final_v3_REAL.pdf`) by **meaning**
 
 *(Optional fallback)*: If Tesseract is unavailable or struggles with noisy scans, `easyocr` (Apache-2.0) can be installed as a documented fallback.
 
-### 2. Python environment, package install & mandatory model setup
+### 2. One-step install & Desktop/App-Menu icon (Recommended)
 Requires Python 3.10+.
+
+- **Linux / macOS**:
+  ```bash
+  ./install.sh
+  ```
+- **Windows**: Double-click `install.bat` (or run `install.bat` in Command Prompt).
+
+This installs Findra, downloads the local AI model once (~470 MB), and creates a clickable **Findra** app icon on your Desktop / App Menu so you don't need the terminal to open the Web UI.
+
+*(Or manual install:)*
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e .
 findra setup                # Mandatory one-time step: downloads the local AI model (~470 MB)
+findra shortcut             # Optional: creates clickable Desktop / App-Menu icon
 ```
 
 ## One-Command Run
