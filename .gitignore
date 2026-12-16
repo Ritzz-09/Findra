@@ -1,0 +1,29 @@
+# Index and vector storage
+data/
+*.db
+*.db-wal
+*.db-shm
+index.db
+vectors.*
+thumbnails/
+
+# Logs
+logs/
+*.log
+
+# Environment & secrets
+.env
+.env.*
+
+# Model caches
+models/
+.hf_cache/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Demo files (generated)
+demo_files/
