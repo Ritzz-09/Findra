@@ -156,18 +156,26 @@ def main() -> None:
             if "folder_input_val" not in st.session_state:
                 st.session_state.folder_input_val = default_folder
 
-            q1, q2, q3 = st.columns(3)
+            q1, q2 = st.columns(2)
             with q1:
                 if st.button("Demo", width="stretch"):
                     st.session_state.folder_input_val = default_folder
             with q2:
                 if st.button("Home", width="stretch"):
                     st.session_state.folder_input_val = str(Path.home())
+
+            q3, q4 = st.columns(2)
             with q3:
                 docs_dir = Path.home() / "Documents"
                 if st.button("Docs", width="stretch"):
                     st.session_state.folder_input_val = str(
                         docs_dir if docs_dir.exists() else Path.home()
+                    )
+            with q4:
+                dl_dir = Path.home() / "Downloads"
+                if st.button("Downloads", width="stretch"):
+                    st.session_state.folder_input_val = str(
+                        dl_dir if dl_dir.exists() else Path.home()
                     )
 
             scan_entire_system = st.session_state.get("scan_entire_system_val", False)
@@ -179,6 +187,33 @@ def main() -> None:
             )
             if not scan_entire_system:
                 st.session_state.folder_input_val = folder_input
+                with st.expander("Browse subfolders", expanded=False):
+                    try:
+                        cur_dir = Path(folder_input).expanduser()
+                        if not cur_dir.is_dir():
+                            cur_dir = Path.home()
+                        subdirs = [
+                            d.name
+                            for d in sorted(cur_dir.iterdir(), key=lambda p: p.name.lower())
+                            if d.is_dir() and not d.name.startswith(".")
+                        ]
+                    except OSError:
+                        cur_dir = Path.home()
+                        subdirs = []
+                    nav_options = [".. (parent)", *subdirs]
+                    picked_sub = st.selectbox(
+                        f"Inside `{cur_dir}`",
+                        options=nav_options,
+                        key="browse_subfolder_select",
+                    )
+                    if st.button("Open folder", key="browse_open_btn", width="stretch"):
+                        next_dir = (
+                            cur_dir.parent
+                            if picked_sub == ".. (parent)"
+                            else cur_dir / picked_sub
+                        )
+                        st.session_state.folder_input_val = str(next_dir)
+                        st.rerun()
 
             idx_state = st.session_state.indexing_state
             start_idx = st.button(

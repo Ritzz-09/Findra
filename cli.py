@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import sys
 from pathlib import Path
 
@@ -83,7 +84,17 @@ def _cmd_search(args: argparse.Namespace) -> None:
     from core.models import SearchFilters
     from core.search import search
 
-    filters = SearchFilters(file_types=[args.type]) if args.type else None
+    folder = getattr(args, "folder", None)
+    if folder:
+        folder = str(Path(folder).expanduser().resolve())
+    filters = (
+        SearchFilters(
+            file_types=[args.type] if args.type else None,
+            folder=folder,
+        )
+        if (args.type or folder)
+        else None
+    )
     print(f"{_CYAN}[INFO]{_RESET} Searching for {_BOLD}{args.query}{_RESET}...")
     results = search(args.query, k=args.k, filters=filters, mode=args.mode)
     if not results:
@@ -223,10 +234,54 @@ def _ask_startup_scope() -> str:
     return "system" if ans == "2" else "indexed"
 
 
+@contextmanager
+def _path_tab_completion():
+    """Enable readline directory tab-completion during folder path prompts."""
+    try:
+        import readline
+    except ImportError:
+        yield
+        return
+
+    old_completer = readline.get_completer()
+    old_delims = readline.get_completer_delims()
+
+    def _complete(text: str, state: int) -> str | None:
+        expanded = str(Path(text).expanduser()) if text.startswith("~") else text
+        p = Path(expanded) if expanded else Path(".")
+        if expanded.endswith("/") or not expanded:
+            parent = p
+            prefix = ""
+        else:
+            parent = p.parent
+            prefix = p.name
+        try:
+            matches = [
+                str((Path(text).parent if text and not text.endswith("/") else Path(text)) / entry.name) + "/"
+                if text.startswith("~")
+                else str(entry) + "/"
+                for entry in sorted(parent.iterdir(), key=lambda x: x.name.lower())
+                if entry.is_dir() and entry.name.startswith(prefix)
+            ]
+        except OSError:
+            matches = []
+        return matches[state] if state < len(matches) else None
+
+    try:
+        readline.set_completer_delims(" \t\n;")
+        readline.set_completer(_complete)
+        readline.parse_and_bind("tab: complete")
+        yield
+    finally:
+        readline.set_completer(old_completer)
+        readline.set_completer_delims(old_delims)
+
+
 def _prompt_index(scope: str) -> None:
     """Prompt the user for folder path and optional ignore list, then index."""
     default_path = "/" if scope == "system" else "demo_files"
-    folder = input(f"Enter Folder Path [{default_path}]: ").strip() or default_path
+    with _path_tab_completion():
+        folder = input(f"Enter Folder Path [{default_path}]: ").strip() or default_path
     ignore_raw = input(
         "Ignore Subfolders (comma-separated, leave blank for none): "
     ).strip()
@@ -320,8 +375,15 @@ def run_interactive() -> None:
                 q = input("Enter Search Query: ").strip()
                 if q:
                     ftype = input("Filter file type (optional, e.g. pdf/image): ").strip() or None
+                    with _path_tab_completion():
+                        folder_filter = (
+                            input("Filter folder (optional, leave blank for all): ").strip()
+                            or None
+                        )
                     _cmd_search(
-                        argparse.Namespace(query=q, k=10, type=ftype, mode="hybrid")
+                        argparse.Namespace(
+                            query=q, k=10, type=ftype, folder=folder_filter, mode="hybrid"
+                        )
                     )
             elif choice == "3":
                 _cmd_reindex_all(argparse.Namespace(ignore=["node_modules,.venv"]))
@@ -375,6 +437,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_search.add_argument("query", help="Search query")
     p_search.add_argument("-k", type=int, default=10, help="Number of results")
     p_search.add_argument("--type", default=None, help="Filter by file type (pdf, docx, txt, md, image, etc.)")
+    p_search.add_argument("--folder", default=None, help="Filter results to a specific indexed folder")
     p_search.add_argument(
         "--mode",
         choices=["hybrid", "keyword", "semantic"],
