@@ -247,7 +247,17 @@ def _path_tab_completion():
     old_delims = readline.get_completer_delims()
 
     def _complete(text: str, state: int) -> str | None:
-        expanded = str(Path(text).expanduser()) if text.startswith("~") else text
+        if text == "~":
+            matches = ["~/"]
+            return matches[state] if state < len(matches) else None
+
+        if text.startswith("~"):
+            expanded = str(Path(text).expanduser())
+            if text.endswith("/"):
+                expanded += "/"
+        else:
+            expanded = text
+
         p = Path(expanded) if expanded else Path(".")
         if expanded.endswith("/") or not expanded:
             parent = p
@@ -255,14 +265,22 @@ def _path_tab_completion():
         else:
             parent = p.parent
             prefix = p.name
+
+        show_hidden = prefix.startswith(".")
         try:
-            matches = [
-                str((Path(text).parent if text and not text.endswith("/") else Path(text)) / entry.name) + "/"
-                if text.startswith("~")
-                else str(entry) + "/"
-                for entry in sorted(parent.iterdir(), key=lambda x: x.name.lower())
-                if entry.is_dir() and entry.name.startswith(prefix)
-            ]
+            matches = []
+            for entry in sorted(parent.iterdir(), key=lambda x: x.name.lower()):
+                if not entry.is_dir():
+                    continue
+                if not show_hidden and entry.name.startswith("."):
+                    continue
+                if not entry.name.startswith(prefix):
+                    continue
+                if text.startswith("~"):
+                    base = Path(text) if text.endswith("/") else Path(text).parent
+                    matches.append(str(base / entry.name) + "/")
+                else:
+                    matches.append(str(entry) + "/")
         except OSError:
             matches = []
         return matches[state] if state < len(matches) else None
