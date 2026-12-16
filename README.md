@@ -31,12 +31,13 @@ Find files in messy folders (`IMG_2043.jpg`, `final_v3_REAL.pdf`) by **meaning**
 
 *(Optional fallback)*: If Tesseract is unavailable or struggles with noisy scans, `easyocr` (Apache-2.0) can be installed as a documented fallback.
 
-### 2. Python environment & package install
+### 2. Python environment, package install & mandatory model setup
 Requires Python 3.10+.
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e .
+findra setup                # Mandatory one-time step: downloads the local AI model (~470 MB)
 ```
 
 ## One-Command Run

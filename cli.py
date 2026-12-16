@@ -169,6 +169,35 @@ def _cmd_duplicates(args: argparse.Namespace) -> None:
         store.close()
 
 
+def _cmd_setup(_args: argparse.Namespace) -> None:
+    """Mandatory one-time setup: verify OCR and download/cache the local embedding model."""
+    from core.config import is_model_cached, load_config
+    from core.embedder import Embedder
+    from core.extractors.image_ocr import check_tesseract_available
+
+    cfg = load_config()
+    print(f"{_CYAN}[1/2]{_RESET} Checking Tesseract OCR...")
+    tess_ok, langs = check_tesseract_available()
+    if not tess_ok:
+        print(
+            f"{_YELLOW}[WARN]{_RESET} Tesseract is not installed. Image/scanned-PDF OCR will be disabled.\n"
+            "  Arch:   sudo pacman -S tesseract tesseract-data-eng tesseract-data-tam\n"
+            "  Ubuntu: sudo apt install -y tesseract-ocr tesseract-ocr-tam\n"
+            "  macOS:  brew install tesseract tesseract-lang"
+        )
+    else:
+        print(f"{_GREEN}[OK]{_RESET} Tesseract found (languages: {', '.join(langs) or 'none'}).")
+        if "tam" not in langs:
+            print(f"{_YELLOW}[WARN]{_RESET} Tamil ('tam') OCR data missing. Install tesseract-data-tam / tesseract-ocr-tam.")
+
+    print(f"\n{_CYAN}[2/2]{_RESET} Downloading & caching local AI model ({cfg.model_name})...")
+    Embedder(cfg)
+    if is_model_cached(cfg):
+        print(f"{_GREEN}[DONE]{_RESET} Model cached in {cfg.model_cache_dir}. Findra is now ready to run 100% offline!")
+    else:
+        print(f"{_GREEN}[DONE]{_RESET} Model loaded and cached. Findra is ready to run offline!")
+
+
 def _ask_startup_scope() -> str:
     """Ask at startup whether to use specific-folder indexed search or whole-system search."""
     print(f"{_CYAN}Select Search Scope:{_RESET}")
@@ -322,6 +351,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_dups = sub.add_parser("duplicates", help="Find exact and near-duplicate files")
     p_dups.add_argument("--threshold", type=float, default=0.95, help="Near-duplicate similarity threshold")
     p_dups.set_defaults(func=_cmd_duplicates)
+
+    p_setup = sub.add_parser("setup", help="Mandatory one-time setup: download local AI model & check OCR")
+    p_setup.set_defaults(func=_cmd_setup)
 
     return parser
 
