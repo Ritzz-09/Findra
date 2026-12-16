@@ -1,4 +1,5 @@
-# Local Semantic File Search (English + Tamil)
+# Findra
+**Search what you remember, not file names.**
 
 Find files in messy folders (`IMG_2043.jpg`, `final_v3_REAL.pdf`) by **meaning**, **exact quotes**, **half-remembered paraphrases**, or **OCR-damaged / misspelled text** — completely locally in English and Tamil.
 
@@ -40,19 +41,19 @@ pip install -e .
 
 ## One-Command Run
 
-Generate ~150 synthetic demo files and launch the Web UI (`ssearch-web`) or CLI (`ssearch`):
+Generate ~150 synthetic demo files and launch the Web UI (`findra-web`) or CLI (`findra`):
 ```bash
 python scripts/make_demo_data.py
-ssearch-web
+findra-web
 ```
 
-Or use the CLI package command (`ssearch`):
+Or use the CLI (`findra`):
 ```bash
-ssearch index demo_files
-ssearch search "laptop repair receipt"
-ssearch search "மின்தடை அறிவிப்பு அண்ணா நகர்"
-ssearch stats
-ssearch clear
+findra index demo_files
+findra search "laptop repair receipt"
+findra search "மின்தடை அறிவிப்பு அண்ணா நகர்"
+findra stats
+findra clear
 ```
 
 ## Offline Setup

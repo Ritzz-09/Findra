@@ -3,9 +3,9 @@ requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "semantic-file-search"
+name = "findra"
 version = "0.1.0"
-description = "Local multilingual (English + Tamil) semantic and hybrid file search"
+description = "Findra — Search what you remember, not file names. (English & Tamil local semantic file search)"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
@@ -28,8 +28,8 @@ dev = ["pytest>=8.0.0", "fpdf2>=2.7.9"]
 ocr-fallback = ["easyocr>=1.7.0"]
 
 [project.scripts]
-ssearch = "cli:main"
-ssearch-web = "web:main"
+findra = "cli:main"
+findra-web = "web:main"
 
 [tool.setuptools]
 py-modules = ["app", "cli", "web"]

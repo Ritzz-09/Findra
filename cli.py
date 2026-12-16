@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 APP_VERSION = "0.1.0"
-APP_TAGLINE = "Local Multilingual (English + Tamil) Semantic File Search"
+APP_TAGLINE = "Search what you remember, not file names."
 
 # ANSI color helpers (zero external dependencies)
 _CYAN = "\033[96m"
@@ -21,11 +21,11 @@ _RESET = "\033[0m"
 
 _BANNER = f"""{_CYAN}{_BOLD}
 ╔══════════════════════════════════════════════════════════════╗
-║   ____  ____  _____    _    ____   ____ _   _                ║
-║  / ___|/ ___|| ____|  / \\  |  _ \\ / ___| | | |               ║
-║  \\___ \\\\___ \\|  _|   / _ \\ | |_) | |   | |_| |               ║
-║   ___) |___) | |___ / ___ \\|  _ <| |___|  _  |               ║
-║  |____/|____/|_____/_/   \\_\\_| \\_\\\\____|_| |_|  v{APP_VERSION}       ║
+║   _____ ___ _   _ ____  ____      _                          ║
+║  |  ___|_ _| \\ | |  _ \\|  _ \\    / \\                         ║
+║  | |_   | ||  \\| | | | | |_) |  / _ \\                        ║
+║  |  _|  | || |\\  | |_| |  _ <  / ___ \\                       ║
+║  |_|   |___|_| \\_|____/|_| \\_\\/_/   \\_\\  v{APP_VERSION}              ║
 ╚══════════════════════════════════════════════════════════════╝{_RESET}
   {_MAGENTA}{_BOLD}{APP_TAGLINE}{_RESET}
 """
@@ -231,11 +231,11 @@ def run_interactive() -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="ssearch",
-        description=f"ssearch v{APP_VERSION} — {APP_TAGLINE}",
+        prog="findra",
+        description=f"Findra v{APP_VERSION} — {APP_TAGLINE}",
     )
     parser.add_argument(
-        "-V", "--version", action="version", version=f"ssearch v{APP_VERSION}"
+        "-V", "--version", action="version", version=f"Findra v{APP_VERSION}"
     )
     sub = parser.add_subparsers(dest="command")
 

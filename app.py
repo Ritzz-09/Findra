@@ -25,7 +25,7 @@ from core.store import IndexStore
 from core.watcher import FolderWatcher, check_watchdog_available
 
 st.set_page_config(
-    page_title="Local Semantic File Search",
+    page_title="Findra — Search what you remember, not file names.",
     page_icon="🔍",
     layout="wide",
 )
@@ -367,9 +367,9 @@ def main() -> None:
                     st.rerun()
 
         # --- Main Area ---
-        st.title("Local Semantic File Search")
+        st.title("Findra")
         st.caption(
-            "Find files by meaning, exact quotes, half-remembered text, or OCR typos — in English & Tamil."
+            "Search what you remember, not file names. · English & Tamil · 100% Local"
         )
 
         if not tess_ok:
