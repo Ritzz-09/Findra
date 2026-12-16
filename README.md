@@ -30,28 +30,29 @@ Find files in messy folders (`IMG_2043.jpg`, `final_v3_REAL.pdf`) by **meaning**
 
 *(Optional fallback)*: If Tesseract is unavailable or struggles with noisy scans, `easyocr` (Apache-2.0) can be installed as a documented fallback.
 
-### 2. Python environment
+### 2. Python environment & package install
 Requires Python 3.10+.
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -e .
 ```
 
 ## One-Command Run
 
-Generate ~150 synthetic demo files and launch the UI:
+Generate ~150 synthetic demo files and launch the Web UI (`ssearch-web`) or CLI (`ssearch`):
 ```bash
-python scripts/make_demo_data.py && streamlit run app.py
+python scripts/make_demo_data.py
+ssearch-web
 ```
 
-Or use the CLI:
+Or use the CLI package command (`ssearch`):
 ```bash
-python cli.py index demo_files
-python cli.py search "laptop repair receipt"
-python cli.py search "மின்தடை அறிவிப்பு அண்ணா நகர்"
-python cli.py stats
-python cli.py clear
+ssearch index demo_files
+ssearch search "laptop repair receipt"
+ssearch search "மின்தடை அறிவிப்பு அண்ணா நகர்"
+ssearch stats
+ssearch clear
 ```
 
 ## Offline Setup
