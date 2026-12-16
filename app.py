@@ -28,6 +28,7 @@ st.set_page_config(
     page_title="Findra — Search what you remember, not file names.",
     page_icon="🔍",
     layout="wide",
+    initial_sidebar_state="expanded",
 )
 
 
