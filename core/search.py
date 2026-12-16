@@ -16,6 +16,25 @@ from core.tanglish import expand_tanglish_query
 # Matches English/ASCII words and Tamil Unicode words (U+0B80..U+0BFF)
 _TOKEN_RE = re.compile(r"[\w\u0B80-\u0BFF]+", re.UNICODE)
 _QUOTED_RE = re.compile(r'"([^"]+)"')
+_STOPWORDS = {
+    "a",
+    "an",
+    "and",
+    "at",
+    "by",
+    "for",
+    "from",
+    "in",
+    "is",
+    "it",
+    "my",
+    "of",
+    "on",
+    "or",
+    "the",
+    "to",
+    "with",
+}
 
 _FILE_TYPE_ALIASES = {
     "pdf": "pdf",
@@ -121,12 +140,52 @@ def build_fts_word_query(tokens: list[str]) -> str:
     return " OR ".join(_fts_quote(t) for t in tokens)
 
 
+def _char_trigrams(token: str) -> list[str]:
+    if len(token) <= 3:
+        return [token] if len(token) == 3 else []
+    return [token[i : i + 3] for i in range(len(token) - 2)]
+
+
 def build_fts_trigram_query(tokens: list[str]) -> str:
-    """Build a safe FTS5 trigram query for tokens with >= 3 characters."""
-    long_tokens = [t for t in tokens if len(t) >= 3]
-    if not long_tokens:
+    """Build a safe FTS5 trigram OR query across 3-char slices for typo tolerance."""
+    grams: list[str] = []
+    seen: set[str] = set()
+    for t in tokens:
+        if len(t) < 3:
+            continue
+        for g in _char_trigrams(t):
+            gl = g.lower()
+            if gl not in seen:
+                seen.add(gl)
+                grams.append(g)
+    if not grams:
         return ""
-    return " OR ".join(_fts_quote(t) for t in long_tokens)
+    return " OR ".join(_fts_quote(g) for g in grams[:40])
+
+
+def _trigram_match_score(text: str, tokens: list[str]) -> float:
+    """Return best single-word trigram overlap ratio for typo/OCR tolerance."""
+    doc_words = [w.lower() for w in tokenize_query(text) if len(w) >= 3]
+    if not doc_words:
+        return 0.0
+    best = 0.0
+    for tok in tokens:
+        tl = tok.lower()
+        if len(tl) < 3:
+            continue
+        if len(tl) == 3:
+            if any(tl in w for w in doc_words):
+                best = max(best, 1.0)
+            continue
+        grams = _char_trigrams(tl)
+        needed = max(2, (len(grams) + 1) // 2)
+        for w in doc_words:
+            if abs(len(w) - len(tl)) > max(3, len(tl) // 2):
+                continue
+            hits = sum(1 for g in grams if g in w)
+            if hits >= needed:
+                best = max(best, hits / len(grams))
+    return best
 
 
 def compute_rrf(
@@ -194,6 +253,24 @@ def build_snippet_and_highlights(
     return snippet, spans
 
 
+def _compute_token_coverage(
+    text: str,
+    orig_tokens: list[str],
+    tanglish_terms: list[str],
+) -> float:
+    """Return fraction of query tokens present in text (0.0..1.0)."""
+    if not orig_tokens:
+        return 1.0
+    doc_tokens = {t.lower() for t in tokenize_query(text)}
+    matched = sum(1 for t in orig_tokens if t.lower() in doc_tokens)
+    if tanglish_terms:
+        tanglish_words = {
+            sub.lower() for term in tanglish_terms for sub in tokenize_query(term)
+        }
+        matched += sum(1 for w in tanglish_words if w in doc_tokens)
+    return min(1.0, matched / len(orig_tokens))
+
+
 def search(
     query: str,
     k: int = 10,
@@ -218,21 +295,26 @@ def search(
         effective_query, effective_filters = parse_natural_filters(query, filters)
         tokens = tokenize_query(effective_query)
         tanglish_terms = expand_tanglish_query(effective_query)
-        fts_tokens = tokens + [t for t in tanglish_terms if t not in tokens]
+        non_stop = [t for t in tokens if t.lower() not in _STOPWORDS]
+        orig_content_tokens = non_stop if non_stop else tokens
+        fts_tokens = orig_content_tokens + [
+            t for t in tanglish_terms if t not in orig_content_tokens
+        ]
         is_phrase, phrases = detect_phrase_query(effective_query)
 
         chunk_meta: dict[int, dict] = {}
         ranked_lists: dict[str, list[int]] = {}
         weights: dict[str, float] = {
             "phrase": 2.5,
-            "word": 1.0,
-            "trigram": 0.85,
-            "vector": 1.0,
+            "trigram": 0.65,
+            "vector": 1.8,
         }
 
         phrase_hits: set[int] = set()
         keyword_hits: set[int] = set()
         vector_hits: set[int] = set()
+        word_ids: list[int] = []
+        cos_scores: dict[int, float] = {}
 
         if mode in {"hybrid", "keyword"}:
             if is_phrase and phrases:
@@ -256,22 +338,30 @@ def search(
                 w_rows = store.search_fts_word(
                     word_q, limit=30, filters=effective_filters
                 )
-                word_ids = []
                 for row in w_rows:
                     cid = row["chunk_id"]
                     chunk_meta[cid] = row
                     word_ids.append(cid)
                     keyword_hits.add(cid)
-                if word_ids:
-                    ranked_lists["word"] = word_ids
 
+            # Use trigram strictly as a fallback when exact word FTS missed a chunk
+            word_set = set(word_ids)
             tri_q = build_fts_trigram_query(fts_tokens)
             if tri_q:
                 t_rows = store.search_fts_trigram(
-                    tri_q, limit=30, filters=effective_filters
+                    tri_q, limit=50, filters=effective_filters
                 )
-                tri_ids = []
+                tri_candidates: list[tuple[float, dict]] = []
                 for row in t_rows:
+                    cid = row["chunk_id"]
+                    if cid in word_set:
+                        continue
+                    t_score = _trigram_match_score(row["text"], fts_tokens)
+                    if t_score > 0.0:
+                        tri_candidates.append((t_score, row))
+                tri_candidates.sort(key=lambda item: item[0], reverse=True)
+                tri_ids = []
+                for _, row in tri_candidates[:30]:
                     cid = row["chunk_id"]
                     chunk_meta[cid] = row
                     tri_ids.append(cid)
@@ -294,20 +384,38 @@ def search(
                 chunk_meta[cid] = row
                 vec_ids.append(cid)
                 vector_hits.add(cid)
+                cos_scores[cid] = max(0.0, float(row.get("cos_score", 0.0)))
             if vec_ids:
                 ranked_lists["vector"] = vec_ids
 
-        if not ranked_lists:
+        if not ranked_lists and not word_ids:
             return []
 
         rrf_scores = compute_rrf(ranked_lists, rrf_k=cfg.rrf_k, weights=weights)
+        for rank, cid in enumerate(word_ids, start=1):
+            cov = _compute_token_coverage(
+                chunk_meta[cid]["text"], orig_content_tokens, tanglish_terms
+            )
+            # Scale word RRF by coverage^2 so single-word overlap doesn't outscore semantic #1
+            rrf_scores[cid] = rrf_scores.get(cid, 0.0) + (cov * cov) / (cfg.rrf_k + rank)
 
         # Group by file_path, keeping the highest-scoring chunk per file
+        if "multilingual-e5" in cfg.model_name.lower():
+            min_semantic_sim = 0.81 if len(orig_content_tokens) <= 1 else 0.825
+        else:
+            min_semantic_sim = 0.25
         best_by_file: dict[str, tuple[float, dict]] = {}
         for cid, score in rrf_scores.items():
+            # Filter out weak pure-vector noise so unrelated queries return no results
+            if cid not in keyword_hits and cos_scores.get(cid, 0.0) < min_semantic_sim:
+                continue
             row = chunk_meta[cid]
-            # Extra boost for exact phrase matches so they rank first
-            final_score = score + (0.05 if cid in phrase_hits else 0.0)
+            # Extra boost for exact phrase matches and semantic similarity margin
+            final_score = (
+                score
+                + (0.05 if cid in phrase_hits else 0.0)
+                + 0.25 * cos_scores.get(cid, 0.0)
+            )
             fpath = row["file_path"]
             if fpath not in best_by_file or final_score > best_by_file[fpath][0]:
                 best_by_file[fpath] = (final_score, row)

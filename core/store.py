@@ -220,6 +220,33 @@ class IndexStore:
             self._conn.commit()
         self.rebuild_vector_index()
 
+    def prune_orphaned_files(self) -> int:
+        """Delete indexed files not under any recorded folder in indexed_folders."""
+        with self._lock:
+            folder_rows = self._conn.execute(
+                "SELECT folder FROM indexed_folders"
+            ).fetchall()
+            if not folder_rows:
+                return 0
+
+            folders = [
+                Path(os.path.normcase(str(Path(r["folder"]).resolve())))
+                for r in folder_rows
+            ]
+            file_rows = self._conn.execute("SELECT id, path FROM files").fetchall()
+            orphan_ids: list[tuple[int]] = []
+            for row in file_rows:
+                fpath = Path(os.path.normcase(str(Path(row["path"]).resolve())))
+                if not any(fpath == fld or fpath.is_relative_to(fld) for fld in folders):
+                    orphan_ids.append((row["id"],))
+
+            if not orphan_ids:
+                return 0
+
+            self._conn.executemany("DELETE FROM files WHERE id = ?", orphan_ids)
+            self._conn.commit()
+            return len(orphan_ids)
+
     def get_file_chunks(self, file_path: str) -> list[dict]:
         """Return all extracted chunks for a file ordered by page and chunk_idx."""
         with self._lock:

@@ -54,6 +54,10 @@ def index_folder(
 
         stats.total_scanned = len(scanned_files)
 
+        # Record folder upfront so interrupted runs remain visible/removable in Saved folders
+        store.record_folder(str(root))
+        pruned_orphans = store.prune_orphaned_files()
+
         # Remove files that no longer exist on disk under this folder
         scanned_paths = {sf.path for sf in scanned_files}
         existing_rows = store.get_files_under_folder(str(root))
@@ -62,6 +66,7 @@ def index_folder(
                 store.delete_file(row["path"])
                 stats.removed_missing += 1
 
+        stats.removed_missing += pruned_orphans
         total = len(scanned_files)
         any_changes = stats.removed_missing > 0
         lazy_embedder: Embedder | None = embedder

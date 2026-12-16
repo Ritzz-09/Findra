@@ -37,6 +37,7 @@ def _make_cfg(tmp_path: Path) -> Config:
         pdf_ocr_char_threshold=50,
         pdf_ocr_resolution=200,
         ocr_lang="eng",
+        ocr_engine="tesseract",
         rrf_k=60,
         offline_mode=True,
     )
@@ -78,5 +79,66 @@ def test_incremental_indexing_and_clear(tmp_path: Path):
         stats = store.get_stats()
         assert stats["total_files"] == 0
         assert stats["total_chunks"] == 0
+    finally:
+        store.close()
+
+
+def test_folder_recorded_early_and_orphans_pruned(tmp_path: Path):
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir()
+    doc_file = docs_dir / "note.txt"
+    doc_file.write_text("Valid indexed document.", encoding="utf-8")
+
+    orphan_dir = tmp_path / "other"
+    orphan_dir.mkdir()
+    orphan_file = orphan_dir / "stray.txt"
+    orphan_file.write_text("Orphaned document from an unrecorded folder.", encoding="utf-8")
+
+    cfg = _make_cfg(tmp_path)
+    store = IndexStore(cfg)
+    embedder = _FakeEmbedder()
+    try:
+        from core.models import Chunk
+
+        orphan_text = orphan_file.read_text(encoding="utf-8")
+        store.upsert_file_with_chunks(
+            path=str(orphan_file.resolve()),
+            file_type="txt",
+            mtime=1.0,
+            sha256="orphan_hash",
+            status="ok",
+            thumbnail_path=None,
+            chunks=[
+                Chunk(
+                    file_path=str(orphan_file.resolve()),
+                    file_type="txt",
+                    page=1,
+                    chunk_idx=0,
+                    text=orphan_text,
+                )
+            ],
+            vectors=embedder.embed_passages([orphan_text]),
+        )
+        store.rebuild_vector_index()
+
+        recorded_during_loop: list[str] = []
+
+        def _capture_folders(_fpath: str, _done: int, _total: int) -> None:
+            recorded_during_loop.extend(
+                f["folder"] for f in store.get_indexed_folders()
+            )
+
+        s = index_folder(
+            docs_dir,
+            progress_cb=_capture_folders,
+            cfg=cfg,
+            store=store,
+            embedder=embedder,
+        )
+        assert str(docs_dir.resolve()) in recorded_during_loop
+        assert s.indexed_files == 1
+        assert s.removed_missing == 1
+        assert store.get_file(str(orphan_file.resolve())) is None
+        assert store.get_stats()["total_files"] == 1
     finally:
         store.close()

@@ -41,3 +41,5 @@ def test_tanglish_expansion():
     assert "மின்தடை" in terms
     assert "அண்ணா நகர்" in terms
     assert tanglish_word_to_tamil("madurai") == "மதுரை"
+    assert expand_tanglish_query("laptop repair receipt") == []
+    assert expand_tanglish_query("Circular Wait") == []

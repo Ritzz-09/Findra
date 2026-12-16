@@ -6,6 +6,7 @@ import html
 import os
 import platform
 import subprocess
+import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -38,6 +39,38 @@ st.set_page_config(
 def get_embedder() -> Embedder:
     """Load the embedding model once per Streamlit session."""
     return Embedder(load_config())
+
+
+@st.cache_resource
+def start_auto_shutdown_monitor() -> bool:
+    """Stop Streamlit automatically a few seconds after the last browser tab closes."""
+
+    def _watch() -> None:
+        from streamlit.runtime import Runtime
+
+        saw_client = False
+        idle_seconds = 0
+        while True:
+            time.sleep(1.0)
+            if not Runtime.exists():
+                return
+            rt = Runtime.instance()
+            try:
+                active = rt._session_mgr.num_active_sessions()
+            except Exception:
+                return
+            if active > 0:
+                saw_client = True
+                idle_seconds = 0
+            elif saw_client:
+                idle_seconds += 1
+                if idle_seconds >= 4:
+                    rt.stop()
+                    return
+
+    t = threading.Thread(target=_watch, name="findra-auto-shutdown", daemon=True)
+    t.start()
+    return True
 
 
 def open_path_in_os(target: str, reveal_folder: bool = False) -> None:
@@ -93,6 +126,11 @@ def format_bytes(num_bytes: int) -> str:
 
 
 def main() -> None:
+    from streamlit.runtime import Runtime
+
+    if Runtime.exists():
+        start_auto_shutdown_monitor()
+
     cfg = load_config()
     offline_active = configure_offline_env(cfg) or is_model_cached(cfg)
     store = IndexStore(cfg)
@@ -113,67 +151,204 @@ def main() -> None:
 
         # --- Sidebar ---
         with st.sidebar:
-            if _LOGO_PATH.exists():
-                st.image(str(_LOGO_PATH), width=72)
-            st.header("Folders & Indexing")
+            st.header("Folders")
             default_folder = str(Path.cwd() / "demo_files")
             if "folder_input_val" not in st.session_state:
                 st.session_state.folder_input_val = default_folder
 
             q1, q2, q3 = st.columns(3)
             with q1:
-                if st.button("Demo", use_container_width=True):
+                if st.button("Demo", width="stretch"):
                     st.session_state.folder_input_val = default_folder
             with q2:
-                if st.button("Home", use_container_width=True):
+                if st.button("Home", width="stretch"):
                     st.session_state.folder_input_val = str(Path.home())
             with q3:
                 docs_dir = Path.home() / "Documents"
-                if st.button("Docs", use_container_width=True):
+                if st.button("Docs", width="stretch"):
                     st.session_state.folder_input_val = str(
                         docs_dir if docs_dir.exists() else Path.home()
                     )
 
-            scan_entire_system = st.checkbox(
-                "Include all system folders & files (root scan)",
-                value=False,
-                help="Scans the entire filesystem (e.g., /) while skipping OS virtual dirs like /proc, /sys, /dev.",
-            )
+            scan_entire_system = st.session_state.get("scan_entire_system_val", False)
             folder_input = st.text_input(
                 "Folder to index",
                 value="/" if scan_entire_system else st.session_state.folder_input_val,
                 disabled=scan_entire_system,
-                help="Pick a specific folder, or check above to scan the whole system.",
+                help="Pick a specific folder, or enable root scan under Indexing options.",
             )
             if not scan_entire_system:
                 st.session_state.folder_input_val = folder_input
 
-            ignore_input = st.text_input(
-                "Ignore subfolders (comma-separated)",
-                value="node_modules, .venv, venv, __pycache__, build, dist, target",
-                help="Subfolder names or relative paths to skip. Also reads .searchignore inside the folder.",
+            idx_state = st.session_state.indexing_state
+            start_idx = st.button(
+                "Index / Re-index",
+                type="primary",
+                disabled=idx_state["running"],
+                width="stretch",
             )
 
-            idx_state = st.session_state.indexing_state
-            col_idx, col_del = st.columns(2)
-            with col_idx:
-                start_idx = st.button(
-                    "Index / Re-index",
-                    type="primary",
-                    disabled=idx_state["running"],
-                    use_container_width=True,
+            if idx_state["running"]:
+                total = max(idx_state["total"], 1)
+                frac = min(1.0, idx_state["done"] / total)
+                st.progress(
+                    frac,
+                    text=f"Indexing ({idx_state['done']}/{idx_state['total']}): {idx_state['current_file']}",
                 )
-            with col_del:
-                delete_clicked = st.button(
-                    "Delete index",
-                    disabled=idx_state["running"],
-                    use_container_width=True,
+                time.sleep(0.2)
+                st.rerun()
+
+            if idx_state["error"]:
+                st.error(f"Indexing error: {idx_state['error']}")
+            elif idx_state["stats"] is not None:
+                s = idx_state["stats"]
+                if isinstance(s, list):
+                    tot_idx = sum(x.indexed_files for x in s)
+                    tot_chk = sum(x.total_chunks for x in s)
+                    st.success(f"Re-indexed {len(s)} folder(s): {tot_idx} updated files ({tot_chk} chunks).")
+                else:
+                    st.success(
+                        f"Indexed {s.indexed_files} files ({s.total_chunks} chunks), "
+                        f"skipped {s.skipped_unchanged} unchanged, "
+                        f"{s.skipped_protected} protected in {s.duration_seconds:.1f}s."
+                    )
+
+            if stats["folders"]:
+                st.caption("Saved folders")
+                for f_idx, f_item in enumerate(stats["folders"]):
+                    fc1, fc2 = st.columns([5, 1], vertical_alignment="center")
+                    with fc1:
+                        st.caption(f"📁 `{f_item['folder']}`")
+                    with fc2:
+                        if st.button("✕", key=f"rm_folder_{f_idx}", help="Remove folder from index"):
+                            store.remove_folder(f_item["folder"])
+                            st.rerun()
+                if len(stats["folders"]) > 1:
+                    reindex_all_clicked = st.button(
+                        "Re-index All",
+                        disabled=idx_state["running"],
+                        width="stretch",
+                    )
+                else:
+                    reindex_all_clicked = False
+            else:
+                reindex_all_clicked = False
+
+            st.divider()
+
+            has_active_filters = bool(
+                st.session_state.get("filter_types_val")
+                or st.session_state.get("filter_folder_val", "All") != "All"
+                or st.session_state.get("filter_date_val", "Any time") != "Any time"
+            )
+            filter_label = "Search filters (active)" if has_active_filters else "Search filters"
+            with st.expander(filter_label, expanded=False):
+                selected_types = st.multiselect(
+                    "File types",
+                    options=["pdf", "docx", "pptx", "xlsx", "csv", "html", "eml", "txt", "md", "image"],
+                    default=[],
+                    key="filter_types_val",
+                )
+                indexed_folder_opts = ["All"] + [f["folder"] for f in stats["folders"]]
+                selected_folder = st.selectbox(
+                    "Folder",
+                    options=indexed_folder_opts,
+                    key="filter_folder_val",
+                )
+                date_window = st.selectbox(
+                    "Modified",
+                    options=["Any time", "Last 7 days", "Last 30 days", "Last 365 days"],
+                    key="filter_date_val",
                 )
 
-            if delete_clicked:
-                store.clear_index()
-                st.success("Index deleted.")
-                st.rerun()
+            with st.expander("Indexing & OCR options", expanded=False):
+                ignore_input = st.text_input(
+                    "Ignore subfolders (comma-separated)",
+                    value="node_modules, .venv, venv, __pycache__, build, dist, target",
+                    help="Subfolder names or relative paths to skip. Also reads .searchignore inside the folder.",
+                )
+                scan_entire_system = st.checkbox(
+                    "Include all system folders & files (root scan)",
+                    value=False,
+                    key="scan_entire_system_val",
+                    help="Scans the entire filesystem (e.g., /) while skipping OS virtual dirs like /proc, /sys, /dev.",
+                )
+                watch_avail = check_watchdog_available()
+                if "folder_watcher" not in st.session_state:
+                    st.session_state.folder_watcher = None
+                watch_on = st.toggle(
+                    "Auto-watch folders",
+                    value=st.session_state.folder_watcher is not None,
+                    disabled=not watch_avail or not stats["folders"],
+                    help="Automatically re-index when files change."
+                    if watch_avail
+                    else "Install watchdog (`pip install watchdog`) to enable auto-watching.",
+                )
+                if watch_on and st.session_state.folder_watcher is None and stats["folders"]:
+                    ignore_list = [part.strip() for part in ignore_input.split(",") if part.strip()]
+                    w = FolderWatcher(
+                        [f["folder"] for f in stats["folders"]],
+                        ignore_folders=ignore_list,
+                        cfg=cfg,
+                    )
+                    w.start()
+                    st.session_state.folder_watcher = w
+                elif not watch_on and st.session_state.folder_watcher is not None:
+                    st.session_state.folder_watcher.stop()
+                    st.session_state.folder_watcher = None
+
+                ocr_choice = st.selectbox(
+                    "OCR Engine",
+                    options=["tesseract", "auto", "easyocr"],
+                    format_func=lambda x: {
+                        "tesseract": "Tesseract (default)",
+                        "auto": "Auto (Tesseract + EasyOCR fallback)",
+                        "easyocr": "EasyOCR",
+                    }[x],
+                    help="EasyOCR fallback requires `pip install easyocr`.",
+                )
+                os.environ["SEMANTIC_SEARCH_OCR_ENGINE"] = ocr_choice
+                if ocr_choice in {"auto", "easyocr"} and not check_easyocr_available():
+                    st.caption("`easyocr` not installed — using Tesseract.")
+
+            summary_label = (
+                f"Index & privacy ({stats['total_files']} files)"
+                if stats["total_files"]
+                else "Index & privacy"
+            )
+            with st.expander(summary_label, expanded=False):
+                if stats["total_files"] == 0 and not stats["skipped"]:
+                    st.caption("No files indexed yet.")
+                else:
+                    st.write(
+                        f"**{stats['total_files']}** files · **{stats['total_chunks']}** chunks"
+                    )
+                    if stats["by_type"]:
+                        type_line = ", ".join(
+                            f"`{ftype}` ({cnt})" for ftype, cnt in sorted(stats["by_type"].items())
+                        )
+                        st.caption(type_line)
+                    if stats["skipped"]:
+                        st.caption(f"Skipped ({len(stats['skipped'])}):")
+                        for spath, reason in stats["skipped"][:30]:
+                            st.caption(f"• {Path(spath).name} — {reason}")
+
+                st.divider()
+                st.caption(
+                    f"**Network:** {'offline (model cached)' if offline_active else 'model caches on first use'}"
+                )
+                st.caption("**Telemetry:** off")
+                st.caption(f"**Index size:** {format_bytes(stats['index_size_bytes'])}")
+                st.caption(f"**DB:** `{stats['db_path']}`")
+                if st.button(
+                    "Delete index",
+                    key="privacy_delete",
+                    disabled=idx_state["running"],
+                    width="stretch",
+                ):
+                    store.clear_index()
+                    st.success("Index deleted.")
+                    st.rerun()
 
             if start_idx:
                 if not folder_input.strip():
@@ -212,164 +387,34 @@ def main() -> None:
                     )
                     st.rerun()
 
-            if idx_state["running"]:
-                total = max(idx_state["total"], 1)
-                frac = min(1.0, idx_state["done"] / total)
-                st.progress(
-                    frac,
-                    text=f"Indexing ({idx_state['done']}/{idx_state['total']}): {idx_state['current_file']}",
-                )
-                time.sleep(0.2)
-                st.rerun()
+            if reindex_all_clicked:
+                idx_state["running"] = True
+                idx_state["current_file"] = "Starting..."
+                idx_state["done"] = 0
+                idx_state["total"] = 0
+                idx_state["stats"] = None
+                idx_state["error"] = None
 
-            if idx_state["error"]:
-                st.error(f"Indexing error: {idx_state['error']}")
-            elif idx_state["stats"] is not None:
-                s = idx_state["stats"]
-                if isinstance(s, list):
-                    tot_idx = sum(x.indexed_files for x in s)
-                    tot_chk = sum(x.total_chunks for x in s)
-                    st.success(f"Re-indexed {len(s)} folder(s): {tot_idx} updated files ({tot_chk} chunks).")
-                else:
-                    st.success(
-                        f"Indexed {s.indexed_files} files ({s.total_chunks} chunks), "
-                        f"skipped {s.skipped_unchanged} unchanged, "
-                        f"{s.skipped_protected} protected in {s.duration_seconds:.1f}s."
-                    )
+                def _progress_all(fpath: str, done: int, total: int) -> None:
+                    idx_state["current_file"] = Path(fpath).name
+                    idx_state["done"] = done
+                    idx_state["total"] = total
 
-            # Saved folders & Re-index All
-            if stats["folders"]:
-                st.divider()
-                st.subheader("Saved folders")
-                if st.button(
-                    "Re-index All",
-                    disabled=idx_state["running"],
-                    use_container_width=True,
-                ):
-                    idx_state["running"] = True
-                    idx_state["current_file"] = "Starting..."
-                    idx_state["done"] = 0
-                    idx_state["total"] = 0
-                    idx_state["stats"] = None
-                    idx_state["error"] = None
+                def _done_all(res, err) -> None:
+                    idx_state["stats"] = res
+                    idx_state["error"] = str(err) if err else None
+                    idx_state["running"] = False
 
-                    def _progress_all(fpath: str, done: int, total: int) -> None:
-                        idx_state["current_file"] = Path(fpath).name
-                        idx_state["done"] = done
-                        idx_state["total"] = total
-
-                    def _done_all(res, err) -> None:
-                        idx_state["stats"] = res
-                        idx_state["error"] = str(err) if err else None
-                        idx_state["running"] = False
-
-                    ignore_list = [
-                        part.strip() for part in ignore_input.split(",") if part.strip()
-                    ]
-                    index_all_saved_folders_async(
-                        progress_cb=_progress_all,
-                        done_cb=_done_all,
-                        cfg=cfg,
-                        ignore_folders=ignore_list,
-                    )
-                    st.rerun()
-
-                for f_idx, f_item in enumerate(stats["folders"]):
-                    fc1, fc2 = st.columns([5, 1])
-                    with fc1:
-                        st.caption(f"📁 `{f_item['folder']}`")
-                    with fc2:
-                        if st.button("✕", key=f"rm_folder_{f_idx}", help="Remove folder from index"):
-                            store.remove_folder(f_item["folder"])
-                            st.rerun()
-
-            # Auto-watch toggle
-            st.divider()
-            watch_avail = check_watchdog_available()
-            if "folder_watcher" not in st.session_state:
-                st.session_state.folder_watcher = None
-            watch_on = st.toggle(
-                "Auto-watch folders",
-                value=st.session_state.folder_watcher is not None,
-                disabled=not watch_avail or not stats["folders"],
-                help="Automatically re-index when files change."
-                if watch_avail
-                else "Install watchdog (`pip install watchdog`) to enable auto-watching.",
-            )
-            if watch_on and st.session_state.folder_watcher is None and stats["folders"]:
-                ignore_list = [part.strip() for part in ignore_input.split(",") if part.strip()]
-                w = FolderWatcher(
-                    [f["folder"] for f in stats["folders"]],
-                    ignore_folders=ignore_list,
+                ignore_list = [
+                    part.strip() for part in ignore_input.split(",") if part.strip()
+                ]
+                index_all_saved_folders_async(
+                    progress_cb=_progress_all,
+                    done_cb=_done_all,
                     cfg=cfg,
+                    ignore_folders=ignore_list,
                 )
-                w.start()
-                st.session_state.folder_watcher = w
-            elif not watch_on and st.session_state.folder_watcher is not None:
-                st.session_state.folder_watcher.stop()
-                st.session_state.folder_watcher = None
-
-            # OCR engine selector
-            ocr_choice = st.selectbox(
-                "OCR Engine",
-                options=["tesseract", "auto", "easyocr"],
-                format_func=lambda x: {
-                    "tesseract": "Tesseract (default)",
-                    "auto": "Auto (Tesseract + EasyOCR fallback)",
-                    "easyocr": "EasyOCR",
-                }[x],
-                help="EasyOCR fallback requires `pip install easyocr`.",
-            )
-            os.environ["SEMANTIC_SEARCH_OCR_ENGINE"] = ocr_choice
-            if ocr_choice in {"auto", "easyocr"} and not check_easyocr_available():
-                st.caption("`easyocr` not installed — using Tesseract.")
-
-            st.divider()
-            st.subheader("What's being indexed")
-            if stats["total_files"] == 0 and not stats["skipped"]:
-                st.caption("No files indexed yet.")
-            else:
-                st.write(
-                    f"**{stats['total_files']}** files · **{stats['total_chunks']}** chunks"
-                )
-                if stats["by_type"]:
-                    for ftype, cnt in sorted(stats["by_type"].items()):
-                        st.caption(f"• `{ftype}`: {cnt} files")
-                if stats["skipped"]:
-                    with st.expander(f"Skipped files ({len(stats['skipped'])})"):
-                        for spath, reason in stats["skipped"][:50]:
-                            st.caption(f"{Path(spath).name} — {reason}")
-
-            st.divider()
-            st.subheader("Filters")
-            selected_types = st.multiselect(
-                "File types",
-                options=["pdf", "docx", "pptx", "xlsx", "csv", "html", "eml", "txt", "md", "image"],
-                default=[],
-            )
-            indexed_folder_opts = ["All"] + [f["folder"] for f in stats["folders"]]
-            selected_folder = st.selectbox("Folder", options=indexed_folder_opts)
-            date_window = st.selectbox(
-                "Modified",
-                options=["Any time", "Last 7 days", "Last 30 days", "Last 365 days"],
-            )
-
-            st.divider()
-            with st.expander("Privacy & Offline Status", expanded=True):
-                st.write(
-                    f"**Network:** {'offline (model cached)' if offline_active else 'model will cache on first use'}"
-                )
-                st.write("**Telemetry:** off (`gatherUsageStats=false`, `HF_HUB_DISABLE_TELEMETRY=1`)")
-                st.write(f"**Index size:** {format_bytes(stats['index_size_bytes'])}")
-                st.caption(f"Location: `{stats['db_path']}`")
-                if stats["folders"]:
-                    st.caption("Indexed folders:")
-                    for f in stats["folders"]:
-                        st.caption(f"• `{f['folder']}`")
-                if st.button("Delete all index data", key="privacy_delete"):
-                    store.clear_index()
-                    st.success("All index data deleted.")
-                    st.rerun()
+                st.rerun()
 
         # --- Main Area ---
         if _LOGO_PATH.exists():
@@ -487,7 +532,7 @@ def main() -> None:
 
                                 with st.expander("Preview extracted content"):
                                     if res.file_type == "image" and Path(res.file_path).exists():
-                                        st.image(res.file_path, use_container_width=True)
+                                        st.image(res.file_path, width="stretch")
                                     file_chunks = store.get_file_chunks(res.file_path)
                                     if not file_chunks:
                                         st.caption("No extracted text available.")
@@ -498,7 +543,7 @@ def main() -> None:
 
                             if res.thumbnail_path and Path(res.thumbnail_path).exists():
                                 with cols[1]:
-                                    st.image(res.thumbnail_path, use_container_width=True)
+                                    st.image(res.thumbnail_path, width="stretch")
 
         with tab_dups:
             st.subheader("Duplicate & Near-Duplicate Files")

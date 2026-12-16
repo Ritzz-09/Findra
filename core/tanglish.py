@@ -173,10 +173,10 @@ def expand_tanglish_query(query: str) -> list[str]:
             if tam not in candidates:
                 candidates.append(tam)
         elif _ASCII_WORD_RE.match(tok):
-            # Only add phonetic fallback if it looks plausibly Tanglish (contains Tamil-style endings/clusters)
-            if any(
+            # Only add phonetic fallback if it looks plausibly Tanglish (contains Tamil-style clusters/endings)
+            if tok.endswith("ai") or any(
                 hint in tok
-                for hint in ("th", "zh", "ng", "nd", "ai", "aa", "oo", "ee", "agam", "ippu")
+                for hint in ("th", "zh", "ng", "nd", "aa", "oo", "ee", "agam", "ippu")
             ):
                 tam = tanglish_word_to_tamil(tok)
                 if tam and tam not in candidates:
