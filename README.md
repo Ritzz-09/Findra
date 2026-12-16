@@ -58,19 +58,8 @@ findra clear
 ```
 
 ## Offline Setup
-1. While online (one time), run an index or search command so `intfloat/multilingual-e5-small` caches locally in `./models` (or `~/.cache/huggingface/hub`).
+1. Run `findra setup` (while online, one time) so `intfloat/multilingual-e5-small` caches locally in `./models`.
 2. Once cached, `core/config.py` automatically sets `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` on startup. You can also export `HF_HUB_OFFLINE=1` explicitly and disable Wi-Fi — indexing and searching will continue to work offline.
-
-## Evaluation & Tests
-Run the 35-query evaluation (Recall@1 and Recall@5 across keyword-only, semantic-only, and hybrid):
-```bash
-python eval/run_eval.py
-```
-
-Run unit tests:
-```bash
-pytest -q
-```
 
 ## Why not Windows Search or macOS Spotlight?
 - **Meaning search**: OS built-in search relies on exact keywords and file metadata; searching `"laptop repair receipt"` will miss an image whose OCR text says `"Service Invoice - Display Replacement"`.
