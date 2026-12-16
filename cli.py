@@ -223,6 +223,37 @@ def _ask_startup_scope() -> str:
     return "system" if ans == "2" else "indexed"
 
 
+def _prompt_index(scope: str) -> None:
+    """Prompt the user for folder path and optional ignore list, then index."""
+    default_path = "/" if scope == "system" else "demo_files"
+    folder = input(f"Enter Folder Path [{default_path}]: ").strip() or default_path
+    ignore_raw = input(
+        "Ignore Subfolders (comma-separated, leave blank for none): "
+    ).strip()
+    ignore_list = [ignore_raw] if ignore_raw else []
+    allow_root = scope == "system"
+    if not allow_root and Path(folder).expanduser().resolve() == Path("/"):
+        ans = input("Allow root (/) scan? [y/N]: ").strip().lower()
+        allow_root = ans in {"y", "yes"}
+    _cmd_index(
+        argparse.Namespace(
+            folder=folder, ignore=ignore_list, allow_root=allow_root
+        )
+    )
+
+
+def _has_indexed_files() -> bool:
+    """Return True if at least one file is currently in the local index."""
+    from core.config import load_config
+    from core.store import IndexStore
+
+    store = IndexStore(load_config())
+    try:
+        return store.get_stats()["total_files"] > 0
+    finally:
+        store.close()
+
+
 def run_interactive() -> None:
     """Interactive menu loop styled like a security/utility CLI framework."""
     print_banner()
@@ -231,6 +262,7 @@ def run_interactive() -> None:
         print(f"\n{_CYAN}Goodbye!{_RESET}")
         return
 
+    indexed_in_session = False
     if scope == "system":
         print(
             f"\n{_MAGENTA}[MODE]{_RESET} Whole System Search selected "
@@ -250,6 +282,7 @@ def run_interactive() -> None:
                         allow_root=True,
                     )
                 )
+                indexed_in_session = True
             except Exception as exc:
                 print(f"{_RED}[ERROR]{_RESET} {exc}")
     else:
@@ -270,22 +303,20 @@ def run_interactive() -> None:
 
         try:
             if choice == "1":
-                default_path = "/" if scope == "system" else "demo_files"
-                folder = input(f"Enter Folder Path [{default_path}]: ").strip() or default_path
-                ignore_raw = input(
-                    "Ignore Subfolders (comma-separated, optional) [node_modules,.venv]: "
-                ).strip()
-                ignore_list = [ignore_raw] if ignore_raw else ["node_modules,.venv"]
-                allow_root = scope == "system"
-                if not allow_root and Path(folder).expanduser().resolve() == Path("/"):
-                    ans = input("Allow root (/) scan? [y/N]: ").strip().lower()
-                    allow_root = ans in {"y", "yes"}
-                _cmd_index(
-                    argparse.Namespace(
-                        folder=folder, ignore=ignore_list, allow_root=allow_root
-                    )
-                )
+                _prompt_index(scope)
+                indexed_in_session = True
             elif choice == "2":
+                if not indexed_in_session:
+                    if not _has_indexed_files():
+                        ans = input("No indexed files yet. Index a folder now? [Y/n]: ").strip().lower()
+                        if ans not in {"n", "no"}:
+                            _prompt_index(scope)
+                            indexed_in_session = True
+                    else:
+                        ans = input("Index a folder before searching? [y/N]: ").strip().lower()
+                        if ans in {"y", "yes"}:
+                            _prompt_index(scope)
+                            indexed_in_session = True
                 q = input("Enter Search Query: ").strip()
                 if q:
                     ftype = input("Filter file type (optional, e.g. pdf/image): ").strip() or None
@@ -307,6 +338,7 @@ def run_interactive() -> None:
                 confirm = input("Delete ALL index data? [y/N]: ").strip().lower()
                 if confirm in {"y", "yes"}:
                     _cmd_clear(argparse.Namespace())
+                    indexed_in_session = False
             else:
                 print(f"{_RED}[WARN]{_RESET} Invalid choice '{choice}'. Pick 0-7.")
         except Exception as exc:
