@@ -34,3 +34,7 @@ findra-web = "web:main"
 [tool.setuptools]
 py-modules = ["app", "cli", "web"]
 packages = ["core", "core.extractors"]
+include-package-data = true
+
+[tool.setuptools.data-files]
+"." = ["logo.png"]

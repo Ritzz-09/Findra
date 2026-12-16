@@ -24,9 +24,11 @@ from core.search import search
 from core.store import IndexStore
 from core.watcher import FolderWatcher, check_watchdog_available
 
+_LOGO_PATH = Path(__file__).resolve().parent / "logo.png"
+
 st.set_page_config(
     page_title="Findra — Search what you remember, not file names.",
-    page_icon="🔍",
+    page_icon=str(_LOGO_PATH) if _LOGO_PATH.exists() else "🔍",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -111,6 +113,8 @@ def main() -> None:
 
         # --- Sidebar ---
         with st.sidebar:
+            if _LOGO_PATH.exists():
+                st.image(str(_LOGO_PATH), width=72)
             st.header("Folders & Indexing")
             default_folder = str(Path.cwd() / "demo_files")
             if "folder_input_val" not in st.session_state:
@@ -368,10 +372,20 @@ def main() -> None:
                     st.rerun()
 
         # --- Main Area ---
-        st.title("Findra")
-        st.caption(
-            "Search what you remember, not file names. · English & Tamil · 100% Local"
-        )
+        if _LOGO_PATH.exists():
+            h_logo, h_title = st.columns([1, 12], vertical_alignment="center")
+            with h_logo:
+                st.image(str(_LOGO_PATH), width=56)
+            with h_title:
+                st.title("Findra")
+                st.caption(
+                    "Search what you remember, not file names. · English & Tamil · 100% Local"
+                )
+        else:
+            st.title("Findra")
+            st.caption(
+                "Search what you remember, not file names. · English & Tamil · 100% Local"
+            )
 
         if not is_model_cached(cfg):
             st.warning(
