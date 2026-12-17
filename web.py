@@ -20,7 +20,20 @@ _DEFAULT_PORT = 8501
 
 def _open_browser(url: str) -> None:
     """Open url in the user's default browser without blocking."""
-    if platform.system() == "Linux":
+    system = platform.system()
+    if system == "Windows":
+        try:
+            subprocess.Popen(
+                ["cmd", "/c", "start", "", url],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            return
+        except OSError:
+            pass
+    elif system == "Linux":
         xdg = shutil.which("xdg-open")
         if xdg:
             subprocess.Popen(
@@ -98,20 +111,33 @@ def main() -> int:
         extra_args.append(f"--server.port={port}")
     if not any(arg.startswith("--server.headless") for arg in extra_args):
         extra_args.append("--server.headless=true")
-    cmd = [sys.executable, "-m", "streamlit", "run", str(app_path), *extra_args]
+    python_bin = sys.executable
+    if platform.system() == "Windows" and Path(python_bin).name.lower() == "pythonw.exe":
+        console_python = Path(python_bin).with_name("python.exe")
+        if console_python.exists():
+            python_bin = str(console_python)
 
+    cmd = [python_bin, "-m", "streamlit", "run", str(app_path), *extra_args]
+
+    has_tty = sys.stdout is not None and sys.stdout.isatty()
     log_handle = None
-    if not sys.stdout.isatty():
+    if not has_tty:
         log_dir = repo_dir / "logs"
         log_dir.mkdir(parents=True, exist_ok=True)
         log_handle = open(log_dir / "web.log", "a", encoding="utf-8")
+
+    popen_kwargs: dict[str, object] = {}
+    if platform.system() == "Windows" and not has_tty:
+        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
     proc = subprocess.Popen(
         cmd,
         cwd=str(repo_dir),
         env=env,
+        stdin=subprocess.DEVNULL if not has_tty else None,
         stdout=log_handle if log_handle is not None else None,
         stderr=subprocess.STDOUT if log_handle is not None else None,
+        **popen_kwargs,
     )
     if not has_custom_port:
         threading.Thread(
@@ -125,7 +151,8 @@ def main() -> int:
         except subprocess.TimeoutExpired:
             proc.terminate()
             proc.wait(timeout=5)
-        print("\nFindra web UI stopped.")
+        if sys.stdout is not None:
+            print("\nFindra web UI stopped.")
         return 0
     finally:
         if log_handle is not None:
