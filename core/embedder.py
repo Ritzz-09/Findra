@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 from typing import Sequence
 
@@ -29,6 +30,8 @@ class Embedder:
                 return _CACHED_MODEL
 
             offline = configure_offline_env(self.cfg)
+            os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
+            os.environ.setdefault("TQDM_DISABLE", "1")
             self.logger.info(
                 "Loading embedding model %s (offline=%s)",
                 self.cfg.model_name,

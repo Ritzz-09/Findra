@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
+import os
+import platform
+import subprocess
 import sys
 from pathlib import Path
 
@@ -55,11 +58,55 @@ def _print_menu() -> None:
     )
 
 
+def _format_bytes(size: int) -> str:
+    """Format a byte count into a human-readable string."""
+    val = float(size)
+    for unit in ("B", "KB", "MB", "GB"):
+        if val < 1024.0 or unit == "GB":
+            return f"{int(val)} B" if unit == "B" else f"{val:.1f} {unit}"
+        val /= 1024.0
+    return f"{size} B"
+
+
+def _open_path(target: str, reveal_folder: bool = False) -> None:
+    """Open a file or its parent folder using the OS default handler."""
+    p = Path(target)
+    dest = str(p.parent if reveal_folder else p)
+    system = platform.system()
+    if system == "Windows":
+        os.startfile(dest)  # type: ignore[attr-defined]
+    elif system == "Darwin":
+        subprocess.Popen(
+            ["open", dest], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+    else:
+        subprocess.Popen(
+            ["xdg-open", dest], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+
+
+def _make_progress_printer():
+    """Return a progress callback that updates a single line on TTYs."""
+    is_tty = sys.stdout.isatty()
+
+    def _progress(fpath: str, done: int, total: int) -> None:
+        name = Path(fpath).name
+        if is_tty:
+            print(
+                f"\r\033[K  {_DIM}[{done}/{total}]{_RESET} {name}",
+                end="",
+                flush=True,
+            )
+        else:
+            print(f"  {_DIM}[{done}/{total}]{_RESET} {name}", flush=True)
+
+    return _progress, is_tty
+
+
 def _cmd_index(args: argparse.Namespace) -> None:
     from core.indexer import index_folder
 
-    def _progress(fpath: str, done: int, total: int) -> None:
-        print(f"  {_DIM}[{done}/{total}]{_RESET} {Path(fpath).name}", flush=True)
+    _progress, is_tty = _make_progress_printer()
 
     ignore_list: list[str] = []
     for item in args.ignore or []:
@@ -72,15 +119,17 @@ def _cmd_index(args: argparse.Namespace) -> None:
         ignore_folders=ignore_list,
         allow_root=args.allow_root,
     )
+    if is_tty:
+        print()
     print(
-        f"\n{_GREEN}[DONE]{_RESET} {stats.duration_seconds:.2f}s | "
+        f"{_GREEN}[DONE]{_RESET} {stats.duration_seconds:.2f}s | "
         f"indexed={stats.indexed_files}, unchanged={stats.skipped_unchanged}, "
         f"protected={stats.skipped_protected}, removed={stats.removed_missing}, "
         f"failed={stats.failed_files}, chunks={stats.total_chunks}"
     )
 
 
-def _cmd_search(args: argparse.Namespace) -> None:
+def _cmd_search(args: argparse.Namespace) -> list:
     from core.models import SearchFilters
     from core.search import search
 
@@ -98,8 +147,11 @@ def _cmd_search(args: argparse.Namespace) -> None:
     print(f"{_CYAN}[INFO]{_RESET} Searching for {_BOLD}{args.query}{_RESET}...")
     results = search(args.query, k=args.k, filters=filters, mode=args.mode)
     if not results:
-        print(f"{_YELLOW}[INFO]{_RESET} No matching files found.")
-        return
+        print(
+            f"{_YELLOW}[INFO]{_RESET} No matching files found. "
+            "Try fewer keywords, another mode, or check indexed folders."
+        )
+        return []
 
     for i, r in enumerate(results, start=1):
         print(
@@ -108,6 +160,7 @@ def _cmd_search(args: argparse.Namespace) -> None:
         )
         print(f"   {_DIM}Path:{_RESET} {r.file_path}")
         print(f"   {_DIM}Snippet:{_RESET} {r.snippet}")
+    return results
 
 
 def _cmd_stats(_args: argparse.Namespace) -> None:
@@ -117,13 +170,16 @@ def _cmd_stats(_args: argparse.Namespace) -> None:
     store = IndexStore(load_config())
     try:
         s = store.get_stats()
+        by_type = ", ".join(f"{k}: {v}" for k, v in sorted(s["by_type"].items())) or "none"
+        folders = [f["folder"] for f in s["folders"]]
+        folders_str = ", ".join(folders) if folders else "none"
         print(f"{_CYAN}┌──────────────────────┬────────────────────────────────────────┐{_RESET}")
         print(f"{_CYAN}│{_RESET} DB Path              {_CYAN}│{_RESET} {s['db_path']}")
         print(f"{_CYAN}│{_RESET} Indexed Files        {_CYAN}│{_RESET} {s['total_files']} (chunks: {s['total_chunks']})")
         print(f"{_CYAN}│{_RESET} Protected Skipped    {_CYAN}│{_RESET} {s['protected_files']}")
-        print(f"{_CYAN}│{_RESET} Index Size           {_CYAN}│{_RESET} {s['index_size_bytes']} bytes")
-        print(f"{_CYAN}│{_RESET} By Type              {_CYAN}│{_RESET} {s['by_type']}")
-        print(f"{_CYAN}│{_RESET} Saved Folders        {_CYAN}│{_RESET} {[f['folder'] for f in s['folders']]}")
+        print(f"{_CYAN}│{_RESET} Index Size           {_CYAN}│{_RESET} {_format_bytes(s['index_size_bytes'])}")
+        print(f"{_CYAN}│{_RESET} By Type              {_CYAN}│{_RESET} {by_type}")
+        print(f"{_CYAN}│{_RESET} Saved Folders        {_CYAN}│{_RESET} {folders_str}")
         print(f"{_CYAN}└──────────────────────┴────────────────────────────────────────┘{_RESET}")
     finally:
         store.close()
@@ -148,10 +204,11 @@ def _cmd_reindex_all(args: argparse.Namespace) -> None:
     for item in args.ignore or []:
         ignore_list.extend(p.strip() for p in item.split(",") if p.strip())
 
-    def _progress(fpath: str, done: int, total: int) -> None:
-        print(f"  {_DIM}[{done}/{total}]{_RESET} {Path(fpath).name}", flush=True)
+    _progress, is_tty = _make_progress_printer()
 
     all_stats = index_all_saved_folders(progress_cb=_progress, ignore_folders=ignore_list)
+    if is_tty and all_stats:
+        print()
     if not all_stats:
         print(f"{_YELLOW}[INFO]{_RESET} No saved folders found. Index a folder first.")
         return
@@ -247,6 +304,27 @@ def _path_tab_completion():
     old_delims = readline.get_completer_delims()
 
     def _complete(text: str, state: int) -> str | None:
+        if text == "":
+            matches = ["~/", "/"]
+            try:
+                for entry in sorted(Path.home().iterdir(), key=lambda x: x.name.lower()):
+                    if entry.is_dir() and not entry.name.startswith("."):
+                        matches.append(f"~/{entry.name}/")
+            except OSError:
+                pass
+            try:
+                for entry in sorted(Path(".").iterdir(), key=lambda x: x.name.lower()):
+                    if (
+                        entry.is_dir()
+                        and not entry.name.startswith(".")
+                        and entry.name != "__pycache__"
+                        and not entry.name.endswith(".egg-info")
+                    ):
+                        matches.append(f"{entry.name}/")
+            except OSError:
+                pass
+            return matches[state] if state < len(matches) else None
+
         if text == "~":
             matches = ["~/"]
             return matches[state] if state < len(matches) else None
@@ -286,26 +364,120 @@ def _path_tab_completion():
         return matches[state] if state < len(matches) else None
 
     try:
-        readline.set_completer_delims(" \t\n;")
+        readline.set_completer_delims("\t\n;")
         readline.set_completer(_complete)
         readline.parse_and_bind("tab: complete")
+        readline.parse_and_bind(r'"\t": complete')
         yield
     finally:
         readline.set_completer(old_completer)
         readline.set_completer_delims(old_delims)
 
 
-def _prompt_index(scope: str) -> None:
-    """Prompt the user for folder path and optional ignore list, then index."""
-    default_path = "/" if scope == "system" else "demo_files"
-    with _path_tab_completion():
-        folder = input(f"Enter Folder Path [{default_path}]: ").strip() or default_path
+def _default_index_folder(scope: str) -> str:
+    """Pick a sensible default folder path for the interactive index prompt."""
+    if scope == "system":
+        return "/"
+    if Path("demo_files").is_dir():
+        return "demo_files"
+    docs = Path.home() / "Documents"
+    return "~/Documents" if docs.is_dir() else "~/"
+
+
+def _browse_subfolders(base_folder: str) -> str | None:
+    """Let the user pick the base folder itself or one of its subfolders.
+
+    Returns the chosen folder path, or None to go back.
+    """
+    base = Path(base_folder).expanduser()
+    try:
+        subdirs = sorted(
+            (d for d in base.iterdir() if d.is_dir() and not d.name.startswith(".")),
+            key=lambda d: d.name.lower(),
+        )
+    except OSError:
+        return base_folder
+
+    if not subdirs:
+        return base_folder
+
+    print(f"\n  {_CYAN}Inside {base_folder}:{_RESET}")
+    print(f"    {_YELLOW}[0]{_RESET} Index {base_folder} (entire folder)")
+    for i, d in enumerate(subdirs[:20], start=1):
+        print(f"    {_YELLOW}[{i}]{_RESET} {d.name}/")
+    if len(subdirs) > 20:
+        print(f"    {_DIM}... and {len(subdirs) - 20} more{_RESET}")
+
+    while True:
+        pick = input(
+            f"Pick [0-{min(len(subdirs), 20)}] (or 'b' to go back) [0]: "
+        ).strip()
+        if pick.lower() in {"b", "back"}:
+            return None
+        if not pick or pick == "0":
+            return base_folder
+        if pick.isdigit() and 1 <= int(pick) <= min(len(subdirs), 20):
+            return str(subdirs[int(pick) - 1])
+        print(
+            f"{_YELLOW}[WARN]{_RESET} Enter 0-{min(len(subdirs), 20)} or 'b'."
+        )
+
+
+def _prompt_index(scope: str) -> bool:
+    """Prompt the user for folder path and optional ignore list, then index.
+
+    Returns True if indexing ran, False if cancelled.
+    """
+    default_path = _default_index_folder(scope)
+    presets = [
+        label
+        for label, path in (
+            ("~/Downloads", Path.home() / "Downloads"),
+            ("~/Documents", Path.home() / "Documents"),
+            ("~/Desktop", Path.home() / "Desktop"),
+            ("demo_files", Path("demo_files")),
+        )
+        if path.is_dir()
+    ]
+    if presets:
+        numbered = "  ".join(
+            f"{_YELLOW}[{i}]{_RESET} {p}" for i, p in enumerate(presets, start=1)
+        )
+        print(f"  {_DIM}Quick folders:{_RESET} {numbered}")
+
+    while True:
+        with _path_tab_completion():
+            raw = input(
+                f"Enter Folder Path (number, path with Tab, or 'q' to cancel) [{default_path}]: "
+            ).strip()
+        if raw.lower() in {"q", "quit", "cancel"}:
+            return False
+        if not raw:
+            folder = default_path
+        elif raw.isdigit() and 1 <= int(raw) <= len(presets):
+            picked = _browse_subfolders(presets[int(raw) - 1])
+            if picked is None:
+                continue
+            folder = picked
+        elif raw.startswith("cd ") and not Path(raw).expanduser().exists():
+            folder = raw[3:].strip()
+            print(
+                f"{_YELLOW}[TIP]{_RESET} Enter paths directly without 'cd' — using '{folder}'."
+            )
+        else:
+            folder = raw
+
+        resolved = Path(folder).expanduser()
+        if resolved.is_dir():
+            break
+        print(f"{_RED}[ERROR]{_RESET} Folder does not exist or is not a directory: {resolved}")
+
     ignore_raw = input(
         "Ignore Subfolders (comma-separated, leave blank for none): "
     ).strip()
     ignore_list = [ignore_raw] if ignore_raw else []
     allow_root = scope == "system"
-    if not allow_root and Path(folder).expanduser().resolve() == Path("/"):
+    if not allow_root and resolved.resolve() == Path("/"):
         ans = input("Allow root (/) scan? [y/N]: ").strip().lower()
         allow_root = ans in {"y", "yes"}
     _cmd_index(
@@ -313,6 +485,50 @@ def _prompt_index(scope: str) -> None:
             folder=folder, ignore=ignore_list, allow_root=allow_root
         )
     )
+    return True
+
+
+def _prompt_search_loop() -> None:
+    """Interactive search loop with quick open-file / open-folder actions."""
+    while True:
+        q = input("Enter Search Query (blank to return to menu): ").strip()
+        if not q:
+            return
+        ftype = input("Filter file type (optional, e.g. pdf/image): ").strip() or None
+        with _path_tab_completion():
+            folder_filter = (
+                input("Filter folder (optional, leave blank for all): ").strip() or None
+            )
+        results = _cmd_search(
+            argparse.Namespace(
+                query=q, k=10, type=ftype, folder=folder_filter, mode="hybrid"
+            )
+        )
+        if not results:
+            continue
+
+        while True:
+            act = input(
+                f"\n{_DIM}Open result # (1-{len(results)}), 'f #' for folder, 's' to search again, or Enter for menu:{_RESET} "
+            ).strip()
+            if not act:
+                return
+            if act.lower() in {"s", "search"}:
+                break
+            reveal = False
+            idx_str = act
+            if act.lower().startswith("f "):
+                reveal = True
+                idx_str = act[2:].strip()
+            if idx_str.isdigit() and 1 <= int(idx_str) <= len(results):
+                target = results[int(idx_str) - 1].file_path
+                _open_path(target, reveal_folder=reveal)
+                action_word = "folder for" if reveal else "file"
+                print(f"{_GREEN}[OPENED]{_RESET} {action_word}: {target}")
+            else:
+                print(
+                    f"{_YELLOW}[WARN]{_RESET} Enter 1-{len(results)}, 'f <#>', 's', or press Enter."
+                )
 
 
 def _has_indexed_files() -> bool:
@@ -376,33 +592,19 @@ def run_interactive() -> None:
 
         try:
             if choice == "1":
-                _prompt_index(scope)
-                indexed_in_session = True
+                if _prompt_index(scope):
+                    indexed_in_session = True
             elif choice == "2":
                 if not indexed_in_session:
                     if not _has_indexed_files():
                         ans = input("No indexed files yet. Index a folder now? [Y/n]: ").strip().lower()
-                        if ans not in {"n", "no"}:
-                            _prompt_index(scope)
+                        if ans not in {"n", "no"} and _prompt_index(scope):
                             indexed_in_session = True
                     else:
                         ans = input("Index a folder before searching? [y/N]: ").strip().lower()
-                        if ans in {"y", "yes"}:
-                            _prompt_index(scope)
+                        if ans in {"y", "yes"} and _prompt_index(scope):
                             indexed_in_session = True
-                q = input("Enter Search Query: ").strip()
-                if q:
-                    ftype = input("Filter file type (optional, e.g. pdf/image): ").strip() or None
-                    with _path_tab_completion():
-                        folder_filter = (
-                            input("Filter folder (optional, leave blank for all): ").strip()
-                            or None
-                        )
-                    _cmd_search(
-                        argparse.Namespace(
-                            query=q, k=10, type=ftype, folder=folder_filter, mode="hybrid"
-                        )
-                    )
+                _prompt_search_loop()
             elif choice == "3":
                 _cmd_reindex_all(argparse.Namespace(ignore=["node_modules,.venv"]))
             elif choice == "4":
@@ -421,6 +623,8 @@ def run_interactive() -> None:
                     indexed_in_session = False
             else:
                 print(f"{_RED}[WARN]{_RESET} Invalid choice '{choice}'. Pick 0-7.")
+        except (KeyboardInterrupt, EOFError):
+            print(f"\n{_YELLOW}[CANCELLED]{_RESET} Returned to menu.")
         except Exception as exc:
             print(f"{_RED}[ERROR]{_RESET} {exc}")
         print()
