@@ -88,7 +88,7 @@ def load_config() -> Config:
         chunk_target_words=_env_int("SEMANTIC_SEARCH_CHUNK_TARGET_WORDS", 250),
         chunk_max_words=_env_int("SEMANTIC_SEARCH_CHUNK_MAX_WORDS", 300),
         chunk_overlap_words=_env_int("SEMANTIC_SEARCH_CHUNK_OVERLAP_WORDS", 40),
-        embed_batch_size=_env_int("SEMANTIC_SEARCH_EMBED_BATCH_SIZE", 32),
+        embed_batch_size=_env_int("SEMANTIC_SEARCH_EMBED_BATCH_SIZE", 64),
         pdf_ocr_char_threshold=_env_int("SEMANTIC_SEARCH_PDF_OCR_THRESHOLD", 50),
         pdf_ocr_resolution=_env_int("SEMANTIC_SEARCH_PDF_OCR_RES", 200),
         ocr_lang=os.getenv("SEMANTIC_SEARCH_OCR_LANG", "tam+eng"),

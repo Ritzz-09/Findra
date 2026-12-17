@@ -103,3 +103,4 @@ findra clear
 - **OCR errors on low-res images**: Very blurry or skewed photos may miss words (trigram search helps for minor character errors, not severe distortion).
 - **Occasional wrong top result**: Semantic embeddings can rank a topically similar file above the intended one when queries are very short or ambiguous; check the top 3–5 cards and use exact quotes (`"..."`) or file-type filters when needed.
 - **First-run download**: Works offline *after* setup; the initial download of `intfloat/multilingual-e5-small` (~470 MB) requires network access once.
+- **First-time indexing**: The initial index of a large folder (especially with many images or scanned PDFs) takes time for local OCR and embedding; subsequent re-indexes skip unchanged files and complete in seconds.

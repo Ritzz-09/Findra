@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Callable
 
@@ -71,16 +73,12 @@ def index_folder(
         total = len(scanned_files)
         any_changes = stats.removed_missing > 0
         lazy_embedder: Embedder | None = embedder
+        to_process = []
 
         for idx, sf in enumerate(scanned_files, start=1):
             if cancel_event is not None and cancel_event.is_set():
                 stats.cancelled = True
                 break
-            if progress_cb:
-                try:
-                    progress_cb(sf.path, idx, total)
-                except Exception:
-                    pass
 
             if sf.status == "skipped: protected":
                 existing = store.get_file(sf.path)
@@ -112,47 +110,107 @@ def index_folder(
                 )
                 continue
 
-            # New or changed file: extract, chunk, embed, store
-            try:
-                chunks = extract(sf.path)
+            # New or changed file: queue for parallel extraction/OCR
+            to_process.append(sf)
+
+        if to_process and not stats.cancelled:
+            def _extract_one(sf_item):
+                chunks = extract(sf_item.path)
                 thumb_path = (
-                    create_thumbnail(sf.path, sf.sha256, cfg.thumbnails_dir)
-                    if sf.file_type == "image"
+                    create_thumbnail(sf_item.path, sf_item.sha256, cfg.thumbnails_dir)
+                    if sf_item.file_type == "image"
                     else None
                 )
+                return chunks, thumb_path
 
-                if chunks:
+            max_workers = min(4, max(1, (os.cpu_count() or 2) // 2))
+            pending_batch: list[tuple[object, list, str | None]] = []
+            pending_chunks_count = 0
+
+            def _flush_batch(done_so_far: int) -> None:
+                nonlocal any_changes, lazy_embedder, pending_batch, pending_chunks_count
+                if not pending_batch:
+                    return
+                all_texts = [c.text for _, chs, _ in pending_batch for c in chs]
+                if all_texts:
                     if lazy_embedder is None:
                         lazy_embedder = Embedder(cfg)
-                    vectors = lazy_embedder.embed_passages(
-                        [c.text for c in chunks], batch_size=cfg.embed_batch_size
+                    all_vectors = lazy_embedder.embed_passages(
+                        all_texts, batch_size=cfg.embed_batch_size
                     )
                 else:
                     import numpy as np
 
-                    vectors = np.zeros((0, 384), dtype=np.float32)
+                    all_vectors = np.zeros((0, 384), dtype=np.float32)
 
-                store.upsert_file_with_chunks(
-                    path=sf.path,
-                    file_type=sf.file_type,
-                    mtime=sf.mtime,
-                    sha256=sf.sha256,
-                    status="ok",
-                    thumbnail_path=thumb_path,
-                    chunks=chunks,
-                    vectors=vectors,
-                )
-                any_changes = True
-                stats.indexed_files += 1
-                stats.total_chunks += len(chunks)
-                stats.file_counts_by_type[sf.file_type] = (
-                    stats.file_counts_by_type.get(sf.file_type, 0) + 1
-                )
-            except Exception as exc:
-                stats.failed_files += 1
-                stats.errors.append((sf.path, str(exc)))
-                logger.error("Failed to index %s: %s", sf.path, exc)
-                continue
+                offset = 0
+                for b_idx, (b_sf, b_chunks, b_thumb) in enumerate(pending_batch):
+                    if cancel_event is not None and cancel_event.is_set():
+                        stats.cancelled = True
+                        break
+                    n = len(b_chunks)
+                    if n:
+                        vecs = all_vectors[offset : offset + n]
+                        offset += n
+                    else:
+                        import numpy as np
+
+                        vecs = np.zeros((0, 384), dtype=np.float32)
+
+                    store.upsert_file_with_chunks(
+                        path=b_sf.path,
+                        file_type=b_sf.file_type,
+                        mtime=b_sf.mtime,
+                        sha256=b_sf.sha256,
+                        status="ok",
+                        thumbnail_path=b_thumb,
+                        chunks=b_chunks,
+                        vectors=vecs,
+                    )
+                    any_changes = True
+                    stats.indexed_files += 1
+                    stats.total_chunks += n
+                    stats.file_counts_by_type[b_sf.file_type] = (
+                        stats.file_counts_by_type.get(b_sf.file_type, 0) + 1
+                    )
+                    if progress_cb:
+                        try:
+                            progress_cb(
+                                b_sf.path,
+                                done_so_far - len(pending_batch) + b_idx + 1,
+                                len(to_process),
+                            )
+                        except Exception:
+                            pass
+
+                pending_batch = []
+                pending_chunks_count = 0
+
+            with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                future_map = {pool.submit(_extract_one, sf): sf for sf in to_process}
+                for done_idx, fut in enumerate(as_completed(future_map), start=1):
+                    sf = future_map[fut]
+                    if cancel_event is not None and cancel_event.is_set():
+                        stats.cancelled = True
+                        for pending in future_map:
+                            pending.cancel()
+                        break
+                    try:
+                        chunks, thumb_path = fut.result()
+                        pending_batch.append((sf, chunks, thumb_path))
+                        pending_chunks_count += len(chunks)
+                        if (
+                            pending_chunks_count >= cfg.embed_batch_size
+                            or len(pending_batch) >= 64
+                        ):
+                            _flush_batch(done_idx)
+                    except Exception as exc:
+                        stats.failed_files += 1
+                        stats.errors.append((sf.path, str(exc)))
+                        logger.error("Failed to index %s: %s", sf.path, exc)
+
+                if not stats.cancelled:
+                    _flush_batch(len(to_process))
 
         if any_changes:
             store.rebuild_vector_index()

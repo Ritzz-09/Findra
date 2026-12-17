@@ -429,16 +429,15 @@ def _prompt_index(scope: str) -> bool:
     Returns True if indexing ran, False if cancelled.
     """
     default_path = _default_index_folder(scope)
-    presets = [
-        label
-        for label, path in (
-            ("~/Downloads", Path.home() / "Downloads"),
-            ("~/Documents", Path.home() / "Documents"),
-            ("~/Desktop", Path.home() / "Desktop"),
-            ("demo_files", Path("demo_files")),
-        )
-        if path.is_dir()
-    ]
+    presets: list[str] = []
+    try:
+        for d in sorted(Path.home().iterdir(), key=lambda x: x.name.lower()):
+            if d.is_dir() and not d.name.startswith("."):
+                presets.append(f"~/{d.name}")
+    except OSError:
+        pass
+    if Path("demo_files").is_dir():
+        presets.append("demo_files")
     if presets:
         numbered = "  ".join(
             f"{_YELLOW}[{i}]{_RESET} {p}" for i, p in enumerate(presets, start=1)
