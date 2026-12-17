@@ -74,8 +74,8 @@ Activate the environment (`source .venv/bin/activate`, or `.venv\Scripts\activat
 findra
 ```
 1. At startup, choose **`[1]` Indexed Search** (specific folders) or **`[2]` Whole System Search** (`/`).
-2. Choose **`1`** to index a folder (first time or when new files are added).
-3. Choose **`2`** to search your indexed files.
+2. Choose **`1`** to index a folder — pick from **Quick folders** (including inner subfolders), type a path with **`Tab`** autocomplete, or press `Ctrl+C` anytime to return to the menu.
+3. Choose **`2`** to search your indexed files — then enter a result number (`1`–`N`) to **open the file**, `f <N>` to **open its folder**, or `s` to **search again**.
 4. Use **`3`** (Re-index All), **`4`** (Find Duplicates), **`5`** (View Stats), **`6`** (Launch Web UI), or **`7`** (Clear Index) anytime.
 
 Or run direct one-line CLI commands:
