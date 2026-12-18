@@ -3,6 +3,12 @@
 
 Find files in messy folders (`IMG_2043.jpg`, `final_v3_REAL.pdf`) by **meaning**, **exact quotes**, **half-remembered paraphrases**, or **OCR-damaged / misspelled text** — completely locally in English and Tamil.
 
+## Problem Statement
+People frequently remember what a file is about or what it contains—such as a receipt, a screenshot, or a scanned notice—but forget its exact filename (`IMG_2043.jpg`, `final_v3_REAL.pdf`). Traditional OS search tools rely heavily on filenames and exact keyword matches, failing on paraphrased queries, OCR-damaged text, and bilingual documents, while cloud-based AI search tools raise privacy concerns.
+
+## Proposed Solution
+**Findra** is a 100% local, offline-capable AI file search engine for English and Tamil. It extracts text from documents and images using Tesseract OCR, indexes content with both **SQLite FTS5** (`unicode61` + `trigram` for typo/OCR tolerance) and **FAISS** (`intfloat/multilingual-e5-small` embeddings), and fuses results using **Reciprocal Rank Fusion (RRF)**—delivering accurate, meaning-based search through a Web UI and CLI without ever sending user data off the device.
+
 ## Features
 - **Hybrid retrieval**: SQLite FTS5 (phrase + word `unicode61` + `trigram` for typos/OCR errors) + FAISS `IndexFlatIP` (`intfloat/multilingual-e5-small`), fused with Reciprocal Rank Fusion (RRF).
 - **Supported files**: PDF (text + automatic per-page OCR fallback), DOCX, TXT, MD, and images (`PNG`, `JPG`, `JPEG`) via Tesseract OCR (`tam+eng`).
